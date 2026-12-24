@@ -85,19 +85,6 @@ def _message(text: str) -> dict[str, str]:
     return {"text": text.replace("](", "\\](")}
 
 
-def _maturity(checker: BaseChecker) -> int:
-    """
-    Get the maturity level that a checker evaluates.
-
-    Args:
-        checker: The checker.
-
-    Returns:
-        int: The level, 0 (the baseline) if the checker does not tell.
-    """
-    return int(getattr(checker, "maturity", 0))
-
-
 # ---- Artifact and locations -----------------------------------------------
 
 
@@ -474,7 +461,7 @@ def report_sarif(
     if checker.doc:
         results += _document_results(checker)
     if spec is not None:
-        properties["maturityTarget"] = _maturity(checker)
+        properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
         for rule in spec.emitted_rules():
             result = outcomes[spec.rule_id(rule)]
