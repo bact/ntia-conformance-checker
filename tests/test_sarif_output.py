@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -233,7 +234,7 @@ def test_message_is_literal(
     """
     Text from the SBOM makes no placeholder (§3.11.5) or link (§3.11.6).
 
-    Escaping link syntax is logged as a warning.
+    Escaping link syntax is logged as one warning.
     """
     text = (DATA / NO_SUPPLIER2).read_text(encoding="utf-8")
     sbom = tmp_path / "sbom.json"
@@ -244,7 +245,27 @@ def test_message_is_literal(
     # The syntax of §3.11.6, up to the link destination.
     link = re.compile(r"\[([^\\\[\]]|\\[\\\[\]])*\]\(")
     assert not any(link.search(text) for text in texts)
-    assert ("has link syntax" in caplog.text) is ("](" in name)
+    assert caplog.text.count("have link syntax") == ("](" in name)
+
+
+def test_other_file_in_directory_is_hidden(tmp_path: Path) -> None:
+    """An element id that a parser resolved against the SBOM path has no directory."""
+    sbom = tmp_path / "sbóm x.json"
+    shutil.copy(DATA / NO_SUPPLIER2, sbom)
+    checker = SbomChecker(str(sbom), compliance="ntia")
+    resolved = f"{sbom.resolve()}#SPDXRef-A"
+    checker.floating_component_ids = [resolved]
+    checker.parsing_errors.append(f"No {sbom.resolve().parent}/other.json, {sbom!r}")
+    run = _run(checker)
+    names = [
+        logical["name"]
+        for result in run["results"]
+        for location in result["locations"]
+        for logical in location.get("logicalLocations", [])
+    ]
+    assert f"{sbom.name}#SPDXRef-A" in names
+    assert str(tmp_path) not in json.dumps(run, ensure_ascii=False)
+    assert repr(str(tmp_path))[1:-1] not in json.dumps(run, ensure_ascii=False)
 
 
 def test_path_in_longer_text_is_kept() -> None:

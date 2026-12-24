@@ -88,17 +88,32 @@ def _message(text: str) -> dict[str, str]:
         dict[str, str]: The message, with braces doubled so that they are not
             placeholders (§3.11.5). If the text has ``](``, which every
             embedded link needs, its backslashes and square brackets are
-            escaped so that none is a link, and a warning is logged;
-            elsewhere they may appear unescaped (§3.11.6).
+            escaped so that none is a link; elsewhere they may appear
+            unescaped (§3.11.6).
     """
     text = text.replace("{", "{{").replace("}", "}}")
     if "](" in text:
-        logging.warning(
-            "Text that has link syntax is shown as plain text in the SARIF log: %.200r",
-            text,
-        )
         text = re.sub(r"([\\\[\]])", r"\\\1", text)
     return {"text": text}
+
+
+def _warn_of_link_syntax(run: dict[str, Any]) -> None:
+    """
+    Log one warning if a message of the run had link syntax.
+
+    Args:
+        run: The run. A message that :func:`_message` escaped has an escaped
+            ``](``, which no other message has.
+    """
+    notifications = run["invocations"][0].get("toolExecutionNotifications", [])
+    texts = [entry["message"]["text"] for entry in (*run["results"], *notifications)]
+    count = sum(r"\](" in text for text in texts)
+    if count:
+        logging.warning(
+            "%d message(s) that have link syntax are shown as plain text in the "
+            "SARIF log.",
+            count,
+        )
 
 
 def _path_hider(file: str) -> Callable[[str], str]:
@@ -111,18 +126,31 @@ def _path_hider(file: str) -> Callable[[str], str]:
     Returns:
         Callable[[str], str]: Replaces the path in a text by the file name.
             It finds the path as given, absolute, and resolved, also in the
-            escaped form that ``repr()`` gives in error messages.
+            escaped form that ``repr()`` gives in error messages. It also
+            removes the absolute directory from the path of any other file in
+            it, as a parser resolves a relative reference in the SBOM against
+            the path of the SBOM.
     """
     name = os.path.basename(file)
     if not name:
         return lambda text: text
+    start = r"(?<![\w./\\-])"  # Not a part of a longer path.
     patterns = []
     paths = {file, os.path.abspath(file), os.path.realpath(file)}
     for path in {*paths, *(repr(path)[1:-1] for path in paths)}:
-        if os.path.isabs(path) or path != name:  # Not a part of a longer path.
-            patterns.append(rf"(?<![\w./\\-]){re.escape(path)}(?![\w/\\-])")
+        if os.path.isabs(path) or path != name:
+            patterns.append(rf"{start}{re.escape(path)}(?![\w/\\-])")
     pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
-    return lambda text: pattern.sub(lambda _: name, text)
+    folders = {os.path.dirname(path) for path in paths if os.path.isabs(path)}
+    folders = {*folders, *(repr(folder)[1:-1] for folder in folders)}
+    prefixes = sorted(
+        (re.escape(folder + os.sep) for folder in folders if folder.strip(os.sep)),
+        key=lambda p: (-len(p), p),
+    )
+    if not prefixes:
+        return lambda text: pattern.sub(lambda _: name, text)
+    folder_pattern = re.compile(start + "(?:" + "|".join(prefixes) + ")")
+    return lambda text: folder_pattern.sub("", pattern.sub(lambda _: name, text))
 
 
 # ---- Artifact and locations -----------------------------------------------
@@ -191,6 +219,21 @@ def _locations(
             logical["properties"] = {"elementName": name}
         location["logicalLocations"] = [logical]
     return [location] if location else []
+
+
+def _hide_path_in_locations(
+    result: dict[str, Any], hide_path: Callable[[str], str]
+) -> None:
+    """
+    Hide the directory of the SBOM file in the logical locations of a result.
+
+    Args:
+        result: The result to change.
+        hide_path: Hides the directory of the SBOM file in a text.
+    """
+    for location in result["locations"]:
+        for logical in location.get("logicalLocations", []):
+            logical["name"] = hide_path(logical["name"])
 
 
 # ---- Problems in the SBOM document ----------------------------------------
@@ -599,4 +642,6 @@ def report_sarif(
     rule_index = {rule["id"]: i for i, rule in enumerate(driver["rules"])}
     for entry in results:
         entry["ruleIndex"] = rule_index[entry["ruleId"]]
+        _hide_path_in_locations(entry, hide_path)
+    _warn_of_link_syntax(run)
     return {"version": _SARIF_VERSION, "$schema": _SARIF_SCHEMA, "runs": [run]}
