@@ -183,8 +183,9 @@ With `--output-file`, the JSON is
 
 For `ntia` and `fsct3`, `ruleResults` in the JSON lists every rule of the
 standard with its outcome: `present`, `missing` (with what is missing),
-`not-applicable` (the standard does not cover the SBOM's specification) or
-`out-of-scope` (the rule is not checked, or is above the maturity level).
+`not-applicable` (the standard does not cover the SBOM's specification),
+`out-of-scope` (the rule is above the maturity level) or `not-checked` (the
+tool has no check for the rule yet).
 
 To generate a [SARIF 2.1.0][sarif] log, run:
 
