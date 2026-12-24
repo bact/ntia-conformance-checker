@@ -33,10 +33,11 @@ and this project adheres to [Semantic Versioning][semver].
   All current rules are at level 0, and a report for a higher level says so
 - `RuleBasedChecker.rule_results()` gives the outcome of every rule of the
   standard (`present`, `missing`, `not-applicable`, `out-of-scope` or
-  `not-checked`) with its findings. JSON reports for `ntia` and `fsct3` list them in `ruleResults`
+  `not-checked`) with its findings. JSON reports for `ntia` and `fsct3` list
+  them in `ruleResults`
 - `sbom_specs` in a rule file limits a standard to some SBOM specifications,
-  e.g. `[spdx3]`; on others its rules are `not-applicable`, the SBOM is not
-  conformant, and the report says why
+  e.g. `[spdx3]`; on others the rules that it checks are `not-applicable`, the
+  SBOM is not conformant, and the report says why
 - SARIF 2.1.0 report: `--output sarif`, or `sarif-sbom` to embed the SBOM file,
   and `BaseChecker.output_sarif()`. Every standard reports the verdict and the
   problems in the SBOM document; `ntia` and `fsct3` also report their rules and

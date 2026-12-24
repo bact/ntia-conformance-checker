@@ -31,6 +31,7 @@ DATA = Path(__file__).parent / "data"
 SPDX2 = "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
 SPDX3 = "spdx3/no_elements_missing.json"
 NO_SUPPLIER = "spdx3/missing_supplier_name.json"
+NO_SUPPLIER2 = "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
 
 
 def _rule(
@@ -323,7 +324,7 @@ NOT_EVALUATED = (
         (SPDX3, None, ("spdx3",), PRESENT, PRESENT, True),
         (NO_SUPPLIER, None, (), (MISSING, [""]), PRESENT, False),
         (SPDX3, _empty_root, (), NOT_EVALUATED, PRESENT, False),
-        (SPDX2, None, ("spdx3",), NOT_APPLICABLE, NOT_APPLICABLE, False),
+        (NO_SUPPLIER2, None, ("spdx3",), NOT_APPLICABLE, NOT_APPLICABLE, False),
         (SPDX2, dict.clear, ("spdx3",), UNPARSED, UNPARSED, False),
         (SPDX3, dict.clear, (), UNPARSED, UNPARSED, False),
     ],
@@ -346,7 +347,13 @@ def test_rule_outcomes(  # pylint: disable=too-many-arguments,too-many-positiona
     rules = (
         replace(_rule("name"), number=5, maturity=1),
         replace(_rule("supplier"), number=4),
-        SpecRule(number=3, slug="demo-c", spec_category="c", status="catalogue-only"),
+        SpecRule(
+            number=3,
+            slug="demo-c",
+            spec_category="c",
+            status="catalogue-only",
+            maturity=1,
+        ),
         replace(_rule("author"), number=2),
         SpecRule(number=1, slug="demo-a", spec_category="c", status="tbd"),
     )
@@ -500,6 +507,18 @@ def test_standard_checkers_reject_other_ids(
     """NTIAChecker and FSCT3Checker are pinned to their own standard."""
     with pytest.raises(ValueError, match=message):
         checker_cls(str(DATA / SPDX3), compliance=compliance, sbom_spec="spdx3")
+
+
+def test_level_ordinal_wins_over_equal_id() -> None:
+    """A level given as a number is an ordinal, even if another level has it as id."""
+    levels = (SpecMaturity(level=0, id="1"), SpecMaturity(level=1, id="top"))
+    spec = replace(_spec(_rule("supplier")), maturity_levels=levels)
+    assert [spec.resolve_maturity(level) for level in (1, "1", "top", 0)] == [
+        1,
+        1,
+        1,
+        0,
+    ]
 
 
 @pytest.mark.parametrize(
