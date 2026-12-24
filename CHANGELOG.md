@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning][semver].
 - SARIF 2.1.0 report: `--output sarif`, or `sarif-sbom` to embed the SBOM file,
   and `BaseChecker.output_sarif()`. Every standard reports the verdict and the
   problems in the SBOM document; `ntia` and `fsct3` also report their rules and
-  the result of each one
+  the result of each one. The SBOM is located by its path relative to the
+  working directory, or by its file name if it is outside
 
 ### Changed
 

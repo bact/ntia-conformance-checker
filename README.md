@@ -207,6 +207,16 @@ sbomcheck sbom.json --output sarif --output-file report.sarif
   would be checked is `missing` in `ruleOutcomes`. There is no log at all if
   the SPDX version of the file cannot be detected or is not supported.
 - `sarif-sbom` also puts the contents of the SBOM file in the log.
+- The SBOM is located by its path relative to the working directory, with the
+  base id `%SRCROOT%`. Run `sbomcheck` from the root of the repository, so that
+  other tools can match the path to the file. An SBOM outside the working
+  directory is located by its file name only, with the base id `SBOMDIR`, and a
+  warning is logged.
+- Results have no line numbers yet, so uploading the log to GitHub code scanning
+  is not supported yet.
+- Element IDs are shown as the SBOM parser gives them. For an SPDX 2 RDF/XML
+  file that uses relative references without `xml:base`, they can include a
+  local path.
 - Text from the SBOM is shown as plain text. If it has link syntax, such as
   `[text](address)`, it is escaped and a warning is logged.
 

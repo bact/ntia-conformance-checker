@@ -29,11 +29,11 @@ import os
 import re
 import uuid
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Iterator, Mapping
 
     from .base_checker import BaseChecker
     from .model import RuleResult
@@ -48,8 +48,14 @@ _PARSING_ERROR = "spdx.parsing-error"
 _VALIDATION_MESSAGE = "spdx.validation-message"
 _CONFORMANCE_MESSAGE = "spdx.conformance-message"
 
-# URI base id of the directory of the SBOM file (§3.4.4 "uriBaseId property").
+# URI base ids (§3.4.4 "uriBaseId property") and what they stand for: the first
+# for an SBOM file under the working directory, the second for any other.
+_SOURCE_ROOT = "%SRCROOT%"
 _SBOM_DIR = "SBOMDIR"
+_BASE_DESCRIPTIONS = {
+    _SOURCE_ROOT: "The directory that the checker was run in.",
+    _SBOM_DIR: "The directory of the SBOM file.",
+}
 
 # Problems in the SBOM document that any checker can report, whatever the
 # compliance standard: rule id -> (name, level, description).
@@ -116,104 +122,145 @@ def _warn_of_link_syntax(run: dict[str, Any]) -> None:
         )
 
 
-def _folder_replacements(paths: list[str]) -> dict[str, str]:
+# ---- Artifact and locations -----------------------------------------------
+
+
+class _SbomFile(NamedTuple):
     """
-    Map the directories above the SBOM file to what a text shows for them.
+    How the log refers to the SBOM file.
 
-    Args:
-        paths: Absolute paths of the SBOM file; the first one that has a
-            directory decides what is shown for it.
-
-    Returns:
-        dict[str, str]: Directory prefix, also as ``repr()`` gives it, to its
-            replacement: nothing for the directory of the file, ``../`` for
-            each level above it. A directory directly under the root is
-            included only if the file is in it. The path up to a ``#`` in it
-            is included too, as a parser takes the rest for a fragment.
+    Attributes:
+        path: The path to show, with ``/`` separators; empty if no file.
+        base_id: The URI base id that the path is relative to.
+        absolute: Matches an absolute path of the file in a text.
     """
-    found: dict[str, str] = {}
-    for path in paths:
-        folder, up = os.path.dirname(path), ""
-        while folder.strip(os.sep) and (not up or folder.count(os.sep) > 1):
-            found.setdefault(folder + os.sep, up)
-            folder, up = os.path.dirname(folder), up + "../"
-        if "#" in os.path.dirname(path):
-            found.setdefault(path.split("#", 1)[0], "")
-    return {**{repr(key)[1:-1]: value for key, value in found.items()}, **found}
+
+    path: str
+    base_id: str
+    absolute: re.Pattern[str]
+
+    @property
+    def location(self) -> dict[str, Any]:
+        """
+        Locate the file (§3.4 "artifactLocation object").
+
+        Returns:
+            dict[str, Any]: A relative reference, percent-encoded (§3.10.1,
+                §3.10.4), and its base id.
+        """
+        return {"uri": quote(os.fsencode(self.path)), "uriBaseId": self.base_id}
+
+    @property
+    def base_ids(self) -> dict[str, Any]:
+        """
+        Describe the base id (§3.14.14 "originalUriBaseIds property").
+
+        Returns:
+            dict[str, Any]: The base id and its description. It has no ``uri``,
+                which may be omitted to avoid revealing an absolute path
+                (§3.14.14 NOTE 1).
+        """
+        text = _BASE_DESCRIPTIONS[self.base_id]
+        return {self.base_id: {"description": _message(text)}}
+
+    def hide_absolute(self, text: str) -> str:
+        """
+        Show the path of the file in a text as its location does.
+
+        Args:
+            text: A message, such as a parser error.
+
+        Returns:
+            str: The text, with each absolute path of the file replaced.
+        """
+        return self.absolute.sub(lambda _: self.path, text) if self.path else text
 
 
-def _path_hider(file: str) -> Callable[[str], str]:
+def _path_from_working_directory(file: str) -> str | None:
     """
-    Make a function that hides the directory of the SBOM file.
+    Get the path of a file relative to the working directory.
 
     Args:
         file: The path of the file, as given to the checker.
 
     Returns:
-        Callable[[str], str]: Replaces the path in a text by the file name.
-            It finds the path as given, absolute, and resolved. The path
-            of any other file becomes relative to the directory of the SBOM,
-            as a parser resolves a relative reference in the SBOM against the
-            path of the SBOM. Directories are also found in the escaped form
-            that ``repr()`` gives in error messages. A directory given by a
-            relative path is kept: it cannot be told from text of the SBOM.
+        str | None: The path with symbolic links resolved, or, if that is not
+            under the working directory, the path as given, without ``.`` and
+            ``..`` segments; ``None`` if neither is under it.
     """
-    name = os.path.basename(file)
-    if not name:
-        return lambda text: text
-    start = r"(?<![\w./\\-])"  # Not a part of a longer path.
-    patterns = []
-    paths = {file, os.path.abspath(file), os.path.realpath(file)}
-    for path in paths:
-        if os.path.isabs(path) or path != name:
-            patterns.append(rf"{start}{re.escape(path)}(?![\w/\\-])")
-    pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
-    folders = _folder_replacements([os.path.abspath(file), os.path.realpath(file)])
-    if not folders:
-        return lambda text: pattern.sub(lambda _: name, text)
-    prefixes = sorted(
-        folders, key=lambda prefix: (-len(prefix), prefix.endswith(os.sep), prefix)
+    absolute, resolved = os.path.abspath(file), os.path.realpath(file)
+    try:
+        root = os.path.realpath(os.getcwd())
+        path = os.path.relpath(resolved, root)
+    except (OSError, ValueError):  # No working directory, or another drive.
+        return None
+    if path.split(os.sep, 1)[0] != os.pardir:
+        return path
+    # Without its ".." segments, a path through a link can name another file
+    # (§3.10.2 NOTE 1).
+    if os.path.realpath(absolute) != resolved:
+        return None
+    folder = os.path.dirname(absolute)
+    while os.path.realpath(folder) != root:
+        if folder == os.path.dirname(folder):
+            return None
+        folder = os.path.dirname(folder)
+    return os.path.relpath(absolute, folder)
+
+
+def _sbom_file(file: str) -> _SbomFile:
+    """
+    Decide how the log refers to the SBOM file.
+
+    Args:
+        file: The path of the file, as given to the checker; may be empty.
+
+    Returns:
+        _SbomFile: The path from the working directory. If the file is not
+            under it, the file name only, as a path would need ``..``
+            segments, which a consumer should reject (§3.10.2); this is
+            logged as a warning.
+    """
+    paths = {os.path.abspath(file), os.path.realpath(file)}
+    if os.path.isabs(file):
+        paths.add(file)
+    paths |= {repr(path)[1:-1] for path in paths}  # As in error messages.
+    # Not a part of a longer path or address.
+    names = "|".join(map(re.escape, sorted(paths, key=lambda p: (-len(p), p))))
+    pattern = re.compile(rf"(?<![\w./\\-])(?:{names})(?![\w/\\-])")
+    path = _path_from_working_directory(file) if file else ""
+    if path is not None:
+        return _SbomFile(path.replace(os.sep, "/"), _SOURCE_ROOT, pattern)
+    logging.warning(
+        "The SBOM is outside the working directory, so the SARIF log locates it "
+        "by file name only."
     )
-    folder_pattern = re.compile(
-        start
-        + "(?:"
-        + "|".join(
-            re.escape(prefix) + ("" if prefix.endswith(os.sep) else "(?=#)")
-            for prefix in prefixes
-        )
-        + ")"
-    )
-    return lambda text: folder_pattern.sub(
-        lambda match: folders[match.group(0)], pattern.sub(lambda _: name, text)
-    )
+    return _SbomFile(os.path.basename(os.path.abspath(file)), _SBOM_DIR, pattern)
 
 
-# ---- Artifact and locations -----------------------------------------------
-
-
-def _artifact(checker: BaseChecker, embed_sbom: bool) -> dict[str, Any]:
+def _artifact(
+    checker: BaseChecker, sbom_file: _SbomFile, embed_sbom: bool
+) -> dict[str, Any]:
     """
     Describe the SBOM file (§3.24 "artifact object").
 
     Args:
         checker: The checker of the file.
+        sbom_file: How the log refers to the file.
         embed_sbom: Whether to include the contents of the file.
 
     Returns:
-        dict[str, Any]: The artifact. It is located by file name, relative to
-            a base that the run does not resolve, so the log does not depend
-            on, or disclose, the directory (§3.4.4, §3.14.14 NOTE 1). The
-            contents are left out if the file cannot be read.
+        dict[str, Any]: The artifact. The contents are left out if the file
+            cannot be read.
     """
-    name = os.fsencode(os.path.basename(checker.file))
     artifact: dict[str, Any] = {
-        "location": {"uri": quote(name), "uriBaseId": _SBOM_DIR},
+        "location": sbom_file.location,
         "roles": ["analysisTarget"],
     }
     if embed_sbom:
         try:
-            with open(checker.file, "rb") as sbom_file:
-                data = sbom_file.read()
+            with open(checker.file, "rb") as stream:
+                data = stream.read()
         except OSError:
             return artifact
         try:
@@ -225,13 +272,13 @@ def _artifact(checker: BaseChecker, embed_sbom: bool) -> dict[str, Any]:
 
 
 def _locations(
-    checker: BaseChecker, element_id: str = "", kind: str = "element", name: str = ""
+    sbom_file: _SbomFile, element_id: str = "", kind: str = "element", name: str = ""
 ) -> list[dict[str, Any]]:
     """
     Locate a result (§3.27.12 "locations property").
 
     Args:
-        checker: The checker of the SBOM.
+        sbom_file: How the log refers to the SBOM file.
         element_id: SPDX ID of the element concerned; empty for the document.
         kind: The kind of the element (§3.33.7 "kind property").
         name: Name of the element, if known.
@@ -243,10 +290,9 @@ def _locations(
             (§3.33.5); its own name is in the property bag.
     """
     location: dict[str, Any] = {}
-    if checker.file:
-        artifact = _artifact(checker, embed_sbom=False)
+    if sbom_file.path:
         location["physicalLocation"] = {
-            "artifactLocation": {**artifact["location"], "index": 0}
+            "artifactLocation": {**sbom_file.location, "index": 0}
         }
     if element_id or name:
         logical: dict[str, Any] = {"name": element_id or name, "kind": kind}
@@ -254,21 +300,6 @@ def _locations(
             logical["properties"] = {"elementName": name}
         location["logicalLocations"] = [logical]
     return [location] if location else []
-
-
-def _hide_path_in_locations(
-    result: dict[str, Any], hide_path: Callable[[str], str]
-) -> None:
-    """
-    Hide the directory of the SBOM file in the logical locations of a result.
-
-    Args:
-        result: The result to change.
-        hide_path: Hides the directory of the SBOM file in a text.
-    """
-    for location in result["locations"]:
-        for logical in location.get("logicalLocations", []):
-            logical["name"] = hide_path(logical["name"]) or os.curdir
 
 
 # ---- Problems in the SBOM document ----------------------------------------
@@ -330,14 +361,14 @@ def _document_level(checker: BaseChecker, rule_id: str, text: str) -> str:
 
 
 def _document_results(
-    checker: BaseChecker, hide_path: Callable[[str], str]
+    checker: BaseChecker, sbom_file: _SbomFile
 ) -> list[dict[str, Any]]:
     """
     Report the problems that do not depend on the rules of a standard.
 
     Args:
         checker: The checker of a parsed SBOM.
-        hide_path: Hides the directory of the SBOM file in a text.
+        sbom_file: How the log refers to the SBOM file.
 
     Returns:
         list[dict[str, Any]]: One result per problem, sorted, as problems may
@@ -348,8 +379,8 @@ def _document_results(
             "ruleId": rule_id,
             "kind": "fail",
             "level": _document_level(checker, rule_id, text),
-            "message": _message(hide_path(text)),
-            "locations": _locations(checker, element_id, kind),
+            "message": _message(sbom_file.hide_absolute(text)),
+            "locations": _locations(sbom_file, element_id, kind),
         }
         for rule_id, text, element_id, kind in sorted(_document_problems(checker))
     ]
@@ -486,7 +517,7 @@ def _rule_results(
     spec: Spec,
     rule: SpecRule,
     result: RuleResult,
-    hide_path: Callable[[str], str],
+    sbom_file: _SbomFile,
 ) -> list[dict[str, Any]]:
     """
     Report the result of a rule (§3.27 "result object").
@@ -500,7 +531,7 @@ def _rule_results(
         spec: The standard.
         rule: A rule of the standard.
         result: The result of the rule.
-        hide_path: Hides the directory of the SBOM file in a text.
+        sbom_file: How the log refers to the SBOM file.
 
     Returns:
         list[dict[str, Any]]: One result per finding if ``missing``, one if
@@ -518,19 +549,19 @@ def _rule_results(
             text = f"Component '{name or element}' is missing {what}."
             if finding.is_document_level:
                 element, text = "", f"The SBOM document is missing {what}."
-            place = _locations(checker, element, "package", name)
+            place = _locations(sbom_file, element, "package", name)
             entries.append((kind, finding.note or text, place))
     elif result.outcome == "present":
-        entries.append(("pass", f"No missing {what} found.", _locations(checker)))
+        entries.append(("pass", f"No missing {what} found.", _locations(sbom_file)))
     elif result.outcome == "not-applicable":
         text = f"Not checked: {spec.title} does not cover {checker.sbom_spec} SBOMs."
-        entries.append(("notApplicable", text, _locations(checker)))
+        entries.append(("notApplicable", text, _locations(sbom_file)))
     return [
         {
             "ruleId": result.rule_id,
             "kind": kind,
             "level": level,
-            "message": _message(hide_path(text)),
+            "message": _message(sbom_file.hide_absolute(text)),
             "locations": place,
         }
         for kind, text, place in entries
@@ -573,15 +604,13 @@ def _driver() -> dict[str, Any]:
     }
 
 
-def _invocation(
-    checker: BaseChecker, hide_path: Callable[[str], str]
-) -> dict[str, Any]:
+def _invocation(checker: BaseChecker, sbom_file: _SbomFile) -> dict[str, Any]:
     """
     Describe the run of the tool (§3.20 "invocation object").
 
     Args:
         checker: The checker.
-        hide_path: Hides the directory of the SBOM file in a text.
+        sbom_file: How the log refers to the SBOM file.
 
     Returns:
         dict[str, Any]: The invocation. It is not successful if the SBOM was
@@ -601,7 +630,7 @@ def _invocation(
                 "level": "error",
                 "message": _message(error),
             }
-            for error in dict.fromkeys(map(hide_path, errors))
+            for error in dict.fromkeys(map(sbom_file.hide_absolute, errors))
         ],
     }
     if not checker.validate:
@@ -624,7 +653,9 @@ def report_sarif(
     """
     Build a SARIF 2.1.0 log (§3.13 "sarifLog object").
 
-    The same SBOM always gives the same log.
+    The same SBOM at the same path under the working directory gives the same
+    log. The log has no absolute path of the SBOM file; an error message may
+    have its relative path as given.
 
     Args:
         checker: The checker with results to report.
@@ -637,7 +668,7 @@ def report_sarif(
         dict[str, Any]: The log, with JSON types only.
     """
     outcomes = rule_results or {}
-    hide_path = _path_hider(checker.file)
+    sbom_file = _sbom_file(checker.file)
     driver = _driver()
     results: list[dict[str, Any]] = []
     properties: dict[str, Any] = {
@@ -649,19 +680,16 @@ def report_sarif(
     }
     run: dict[str, Any] = {
         "tool": {"driver": driver},
-        "invocations": [_invocation(checker, hide_path)],
+        "invocations": [_invocation(checker, sbom_file)],
         "columnKind": "unicodeCodePoints",
         "results": results,
         "properties": properties,
     }
     if checker.file:
-        run["artifacts"] = [_artifact(checker, embed_sbom)]
-        # §3.14.14: an absolute URI may be omitted.
-        run["originalUriBaseIds"] = {
-            _SBOM_DIR: {"description": _message("The directory of the SBOM file.")}
-        }
+        run["artifacts"] = [_artifact(checker, sbom_file, embed_sbom)]
+        run["originalUriBaseIds"] = sbom_file.base_ids
     if checker.doc:
-        results += _document_results(checker, hide_path)
+        results += _document_results(checker, sbom_file)
     if spec is not None:
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
@@ -670,13 +698,12 @@ def report_sarif(
             checked = result.outcome not in ("out-of-scope", "not-checked")
             driver["rules"].append(_descriptor(spec, rule, checked))
             if checker.doc:
-                results += _rule_results(checker, spec, rule, result, hide_path)
+                results += _rule_results(checker, spec, rule, result, sbom_file)
         if spec.taxonomies.category:  # §3.14.8 "taxonomies property"
             run["taxonomies"] = [_taxonomy(spec)]
             driver["supportedTaxonomies"] = [_taxonomy_ref(spec)]
     rule_index = {rule["id"]: i for i, rule in enumerate(driver["rules"])}
     for entry in results:
         entry["ruleIndex"] = rule_index[entry["ruleId"]]
-        _hide_path_in_locations(entry, hide_path)
     _warn_of_link_syntax(run)
     return {"version": _SARIF_VERSION, "$schema": _SARIF_SCHEMA, "runs": [run]}
