@@ -188,8 +188,8 @@ def _path_from_working_directory(file: str) -> str | None:
             under the working directory, the path as given, without ``.`` and
             ``..`` segments; ``None`` if neither is under it.
     """
-    absolute, resolved = os.path.abspath(file), os.path.realpath(file)
     try:
+        absolute, resolved = os.path.abspath(file), os.path.realpath(file)
         root = os.path.realpath(os.getcwd())
         path = os.path.relpath(resolved, root)
     except (OSError, ValueError):  # No working directory, or another drive.
@@ -221,9 +221,11 @@ def _sbom_file(file: str) -> _SbomFile:
             segments, which a consumer should reject (§3.10.2); this is
             logged as a warning.
     """
-    paths = {os.path.abspath(file), os.path.realpath(file)}
-    if os.path.isabs(file):
-        paths.add(file)
+    paths = {file} if os.path.isabs(file) else set()
+    try:
+        paths |= {os.path.abspath(file), os.path.realpath(file)}
+    except OSError:  # No working directory.
+        pass
     paths |= {repr(path)[1:-1] for path in paths}  # As in error messages.
     # Not a part of a longer path or address.
     names = "|".join(map(re.escape, sorted(paths, key=lambda p: (-len(p), p))))
@@ -235,7 +237,7 @@ def _sbom_file(file: str) -> _SbomFile:
         "The SBOM is outside the working directory, so the SARIF log locates it "
         "by file name only."
     )
-    return _SbomFile(os.path.basename(os.path.abspath(file)), _SBOM_DIR, pattern)
+    return _SbomFile(os.path.basename(os.path.normpath(file)), _SBOM_DIR, pattern)
 
 
 def _artifact(
@@ -654,8 +656,8 @@ def report_sarif(
     Build a SARIF 2.1.0 log (§3.13 "sarifLog object").
 
     The same SBOM at the same path under the working directory gives the same
-    log. The log has no absolute path of the SBOM file; an error message may
-    have its relative path as given.
+    log, apart from an error message that has the relative path of the SBOM
+    file as given. The log has no absolute path of the file.
 
     Args:
         checker: The checker with results to report.

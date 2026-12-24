@@ -431,7 +431,23 @@ def test_other_paths_in_messages_are_kept(
     checker = SbomChecker(str(sbom), compliance="ntia")
     text = f"See http://x.org{sbom}, {sbom}/part, ./sbom.json and /o/sbom.json."
     checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
-    assert text in {r["message"]["text"] for r in _run(checker)["results"]}
+    checker.validation_messages.append(
+        ValidationMessage(f"Wrong namespace: {sbom}", ValidationContext())
+    )
+    texts = {r["message"]["text"] for r in _run(checker)["results"]}
+    assert {text, "Wrong namespace: sbom.json"} <= texts
+
+
+def test_no_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a working directory the SBOM is located by its file name."""
+    checker = SbomChecker(str(DATA / SPDX2), compliance="ntia")
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    checker.file = "sub/sbom.json"
+    location = _run(checker)["artifacts"][0]["location"]
+    assert location == {"uri": "sbom.json", "uriBaseId": "SBOMDIR"}
 
 
 @pytest.mark.parametrize(
