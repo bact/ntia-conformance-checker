@@ -155,6 +155,8 @@ choices:
     json        Report in JSON format
     none        No report
     print       Report in regular text format
+    sarif       Report in SARIF 2.1.0 format
+    sarif-sbom  Report in SARIF 2.1.0 format, with the SBOM embedded
 
 Examples:
   sbomcheck sbom.spdx
@@ -176,6 +178,22 @@ sbomcheck sbom.spdx --output json
 
 With `--output-file`, the JSON is
 [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical.
+
+To generate a [SARIF 2.1.0][sarif] log, run:
+
+```bash
+sbomcheck sbom.json --output sarif --output-file report.sarif
+```
+
+- The verdict is `conformant` in `runs[0].properties`.
+- `ntia` and `fsct3` list their rules and the result of each one: `fail` for
+  each component that misses an element, `pass`, or `notApplicable`.
+- `bsi` lists no requirement; use another format to see why an SBOM fails.
+- Every standard reports validation messages, links to missing elements, and
+  components that are not connected to the SBOM root.
+- An SBOM that cannot be parsed has no results; `executionSuccessful` is
+  `false` and the errors are in `toolExecutionNotifications`.
+- `sarif-sbom` also puts the contents of the SBOM file in the log.
 
 To analyze an SPDX 3 JSON file, run:
 
@@ -295,5 +313,6 @@ Check out the [frequently asked questions](./FAQ.md) document.
 [ntia-spdx23]: https://spdx.github.io/spdx-spec/v2.3/how-to-use/#k22-mapping-ntia-minimum-elements-to-spdx-fields
 [fsct3]: https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
 [bsi]: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
+[sarif]: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html
 [sbom-reqs]: https://drive.google.com/file/d/14HZGYD7pSSWEmtaHZzWrzPhxCXaCnloJ/view
 [pypi]: https://pypi.org/project/ntia-conformance-checker/

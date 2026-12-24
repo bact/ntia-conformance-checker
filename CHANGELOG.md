@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning][semver].
 - `sbom_specs` in a rule file limits a standard to some SBOM specifications,
   e.g. `[spdx3]`; on others its rules are `not-applicable` and the SBOM is not
   conformant
+- SARIF 2.1.0 report: `--output sarif`, or `sarif-sbom` to embed the SBOM file,
+  and `BaseChecker.output_sarif()`. Every standard reports the verdict and the
+  problems in the SBOM document; `ntia` and `fsct3` also report their rules and
+  the result of each one
 
 ### Changed
 

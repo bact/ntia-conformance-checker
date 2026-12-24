@@ -25,6 +25,7 @@ from .report import (
     report_json,
     report_text,
 )
+from .report_sarif import report_sarif
 from .spdx3_utils import (
     parse_spdx3_file,
     validate_spdx3_data,
@@ -634,6 +635,20 @@ class BaseChecker(ABC):
         Subclasses may override to provide custom fields.
         """
         return report_json(self)
+
+    def output_sarif(self, embed_sbom: bool = False) -> dict[str, Any]:
+        """
+        Create a SARIF 2.1.0 log.
+
+        Args:
+            embed_sbom: Whether to include the contents of the SBOM file.
+
+        Returns:
+            dict[str, Any]: The log, with the verdict in
+                ``runs[0].properties`` and the problems in the SBOM document
+                that do not depend on the rules of the standard.
+        """
+        return report_sarif(self, embed_sbom=embed_sbom)
 
     def _evaluate_graph_connectivity(self) -> None:
         """

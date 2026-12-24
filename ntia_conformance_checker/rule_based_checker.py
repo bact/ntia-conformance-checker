@@ -13,6 +13,7 @@ from .constants import DEFAULT_SBOM_SPEC
 from .model import COMPONENT_ELEMENT_IDS, Finding, RuleResult
 from .probes import lookup
 from .registry import get_spec
+from .report_sarif import report_sarif
 from .spec import Spec, SpecRule
 
 _UNPARSED = Finding(component_id="document", note="The SBOM could not be parsed.")
@@ -151,6 +152,19 @@ class RuleBasedChecker(BaseChecker):
                 for result in self._rule_results.values()
             ],
         }
+
+    def output_sarif(self, embed_sbom: bool = False) -> dict[str, Any]:
+        """
+        Create a SARIF 2.1.0 log.
+
+        Args:
+            embed_sbom: Whether to include the contents of the SBOM file.
+
+        Returns:
+            dict[str, Any]: The log of :class:`BaseChecker`, plus the rules of
+                the spec, their categories, and their results.
+        """
+        return report_sarif(self, self._spec, self._rule_results, embed_sbom)
 
     def check_compliance(self) -> bool:
         """

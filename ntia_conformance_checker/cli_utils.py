@@ -41,6 +41,8 @@ _OUTPUT_CHOICES = {
     "print": "Report in regular text format",
     "json": "Report in JSON format",
     "html": "Report in HTML format",
+    "sarif": "Report in SARIF 2.1.0 format",
+    "sarif-sbom": "Report in SARIF 2.1.0 format, with the SBOM embedded",
     "none": "No report",
 }
 
@@ -340,6 +342,36 @@ def _print_text_output(
     return True
 
 
+def _print_sarif_output(
+    sbom: BaseChecker, *, output_file: str | None, embed_sbom: bool
+) -> bool:
+    """
+    Print the SARIF report, or write it to output_file when given.
+
+    Keys are not sorted: SARIF 2.1.0 §3.13.2 "version property" should appear
+    first.
+
+    Args:
+        sbom: The checker with results to report.
+        output_file: The file to save the report to, or None to print it.
+        embed_sbom: Whether to include the contents of the SBOM file.
+
+    Returns:
+        bool: False if the report file could not be written, otherwise True.
+    """
+    text = json.dumps(sbom.output_sarif(embed_sbom=embed_sbom), indent=2)
+    if not output_file:
+        print(text)
+        return True
+    try:
+        with open(output_file, "w", encoding="utf-8") as outfile:
+            outfile.write(text + "\n")
+    except OSError as exc:
+        logging.error("Could not write SARIF output file: %s", exc)
+        return False
+    return True
+
+
 def print_output(
     sbom: BaseChecker, *, output_type: str, output_file: str | None, verbose: bool
 ) -> bool:
@@ -374,6 +406,11 @@ def print_output(
                     return False
             else:
                 print(json.dumps(result_dict, indent=2, sort_keys=True))
+
+        case "sarif" | "sarif-sbom":
+            return _print_sarif_output(
+                sbom, output_file=output_file, embed_sbom=output_type == "sarif-sbom"
+            )
 
         case "html":
             html_output = sbom.output_html()

@@ -1,0 +1,244 @@
+# SPDX-FileCopyrightText: 2026-present SPDX contributors
+# SPDX-FileType: SOURCE
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests for the SARIF report.
+
+Clause numbers are those of SARIF 2.1.0 incorporating Errata 01.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ntia_conformance_checker import (
+    BaseChecker,
+    RuleBasedChecker,
+    SbomChecker,
+    main,
+)
+from ntia_conformance_checker.cli_utils import print_output
+from ntia_conformance_checker.registry import get_spec
+
+DATA = Path(__file__).parent / "data"
+SPDX2 = "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
+SPDX3 = "spdx3/no_elements_missing.json"
+NO_SUPPLIER2 = "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
+NO_SUPPLIER3 = "spdx3/missing_supplier_name.json"
+NO_SHA512 = "bsi/missing_sha512_hash.json"
+UNORDERED = "graph_connectivity/unordered_output/unordered_output_spdx3.json"
+SUPPLIER_RULE = "BOM-NTIA2021-DF-001"
+
+
+def _check(path: str, compliance: str) -> BaseChecker:
+    """Check a file under ``tests/data``."""
+    sbom_spec = "spdx3" if path.startswith("bsi") or "spdx3" in path else "spdx2"
+    checker: BaseChecker = SbomChecker(
+        str(DATA / path), compliance=compliance, sbom_spec=sbom_spec
+    )
+    return checker
+
+
+def _check_rules(path: str, compliance: str) -> RuleBasedChecker:
+    """Check a file under ``tests/data`` with a rule-based checker."""
+    checker = _check(path, compliance)
+    assert isinstance(checker, RuleBasedChecker)
+    return checker
+
+
+def _run(checker: BaseChecker, embed_sbom: bool = False) -> dict[str, Any]:
+    """Get the only run of a log, after checks that hold for every log."""
+    log = checker.output_sarif(embed_sbom=embed_sbom)
+    assert list(log) == ["version", "$schema", "runs"]
+    assert log["version"] == "2.1.0"
+    run: dict[str, Any] = json.loads(json.dumps(log))["runs"][0]
+    rules = run["tool"]["driver"]["rules"]
+    for result in run["results"]:
+        assert rules[result["ruleIndex"]]["id"] == result["ruleId"]
+        # §3.27.9: a level other than "none" needs the kind "fail", and
+        # §3.27.10: any other kind has the level "none".
+        assert (result["kind"] == "fail") == (result["level"] != "none")
+    assert run["properties"]["conformant"] is checker.compliant
+    return run
+
+
+@pytest.mark.parametrize("standard", ["ntia", "fsct3"])
+@pytest.mark.parametrize("path", [SPDX2, SPDX3, NO_SUPPLIER2, NO_SUPPLIER3])
+def test_rules_and_results(standard: str, path: str) -> None:
+    """Rules are those of the spec; results agree with ``rule_results()``."""
+    checker = _check_rules(path, standard)
+    run = _run(checker)
+    outcomes = checker.rule_results()
+    spec = checker.spec
+    rules = {rule["id"]: rule for rule in run["tool"]["driver"]["rules"]}
+
+    assert run["properties"]["complianceStandard"] == standard
+    assert run["properties"]["ruleOutcomes"] == {
+        rule_id: result.outcome for rule_id, result in outcomes.items()
+    }
+    (taxonomy,) = run["taxonomies"]
+    taxa = {taxon["id"] for taxon in taxonomy["taxa"]}
+    for rule in spec.emitted_rules():
+        rule_id = spec.rule_id(rule)
+        assert rules[rule_id]["defaultConfiguration"] == {
+            "enabled": outcomes[rule_id].outcome != "out-of-scope",
+            "level": spec.severity(rule),
+        }
+        assert rules[rule_id]["helpUri"] == spec.rule_uri(rule)
+        (relationship,) = rules[rule_id]["relationships"]
+        assert relationship["target"]["id"] in taxa
+        assert relationship["target"]["toolComponent"]["guid"] == taxonomy["guid"]
+
+        kinds = [r["kind"] for r in run["results"] if r["ruleId"] == rule_id]
+        expected: dict[str, list[str]] = {
+            "present": ["pass"],
+            "missing": ["fail"] * len(outcomes[rule_id].findings),
+            "out-of-scope": [],
+        }
+        assert kinds == expected[outcomes[rule_id].outcome]
+
+
+@pytest.mark.parametrize(
+    ("path", "rule_id", "element"),
+    [
+        (NO_SUPPLIER2, SUPPLIER_RULE, True),
+        (SPDX2, "BOM-FSCT2024-META-003", False),
+    ],
+)
+def test_fail_result(path: str, rule_id: str, element: bool) -> None:
+    """A finding is located in the file, and at its component if it has one."""
+    checker = _check_rules(path, "ntia" if "NTIA" in rule_id else "fsct3")
+    finding = checker.rule_results()[rule_id].findings[0]
+    result = next(r for r in _run(checker)["results"] if r["ruleId"] == rule_id)
+    assert result["level"] == "error"
+    (location,) = result["locations"]
+    assert location["physicalLocation"]["artifactLocation"] == {
+        "uri": Path(path).name,
+        "index": 0,
+    }
+    if element:
+        (logical,) = location["logicalLocations"]
+        assert logical["name"] == finding.component_id
+        assert finding.component_name in result["message"]["text"]
+    else:
+        assert "logicalLocations" not in location
+
+
+@pytest.mark.parametrize(
+    ("changes", "kind", "level"),
+    [
+        ({"provision": "recommendation"}, "fail", "warning"),
+        ({"provision": "permission"}, "informational", "none"),
+        ({"sbom_specs": ("spdx3",)}, "notApplicable", "none"),
+    ],
+)
+def test_other_outcomes(changes: dict[str, Any], kind: str, level: str) -> None:
+    """Kind and level follow the provision and the outcome."""
+    spec = get_spec("ntia")
+    rule = spec.rules[0]
+    if "provision" in changes:
+        rule = replace(rule, **changes)
+        changes = {}
+    spec = replace(spec, rules=(rule,), **changes)
+    run = _run(RuleBasedChecker(str(DATA / NO_SUPPLIER2), compliance=spec))
+    results = [r for r in run["results"] if r["ruleId"] == SUPPLIER_RULE]
+    assert {(r["kind"], r["level"]) for r in results} == {(kind, level)}
+
+
+def test_document_problems() -> None:
+    """Links to missing elements and floating components are results."""
+    checker = _check(UNORDERED, "ntia")
+    results = _run(checker)["results"]
+    for rule_id, count in {
+        "spdx.unknown-pointer": sum(map(len, checker.unknown_pointer_edges.values())),
+        "spdx.floating-component": len(checker.floating_component_ids),
+        "spdx.validation-message": len(checker.validation_messages),
+    }.items():
+        texts = [r["message"]["text"] for r in results if r["ruleId"] == rule_id]
+        assert len(texts) == count
+        assert texts == sorted(texts)
+
+
+@pytest.mark.parametrize("path", [NO_SHA512, SPDX2])
+def test_checker_without_rules(path: str) -> None:
+    """BSI reports the verdict and document problems, but no requirement."""
+    run = _run(_check(path, "bsi"))
+    assert run["properties"]["complianceStandard"] == "bsi"
+    assert "ruleOutcomes" not in run["properties"]
+    assert "taxonomies" not in run
+    ids = {rule["id"] for rule in run["tool"]["driver"]["rules"]}
+    assert all(rule_id.startswith("spdx.") for rule_id in ids)
+
+
+@pytest.mark.parametrize("standard", ["ntia", "fsct3", "bsi"])
+@pytest.mark.parametrize("sbom_spec", ["spdx2", "spdx3"])
+def test_unparsable_file(tmp_path: Path, standard: str, sbom_spec: str) -> None:
+    """The run failed: there is an error notification, and no results."""
+    sbom = tmp_path / "my sbom#1.json"
+    sbom.write_text("{", encoding="utf-8")
+    run = _run(SbomChecker(str(sbom), compliance=standard, sbom_spec=sbom_spec))
+    (invocation,) = run["invocations"]
+    assert invocation["executionSuccessful"] is False
+    levels = {n["level"] for n in invocation["toolExecutionNotifications"]}
+    assert levels == {"error"}
+    assert not run["results"]
+    assert run["artifacts"][0]["location"]["uri"] == "my%20sbom%231.json"
+
+
+def test_message_is_literal(tmp_path: Path) -> None:
+    """Text from the SBOM makes no placeholder (§3.11.5) or link (§3.11.6)."""
+    text = (DATA / NO_SUPPLIER2).read_text(encoding="utf-8")
+    sbom = tmp_path / "sbom.json"
+    sbom.write_text(text.replace('"glibc"', '"[{0}](x:y)"'), encoding="utf-8")
+    results = _run(SbomChecker(str(sbom), compliance="ntia"))["results"]
+    assert any("'[{{0}}\\](x:y)'" in r["message"]["text"] for r in results)
+
+
+@pytest.mark.parametrize("data", [b'{"a": "\r\n"}', b"\xff\x00"])
+def test_embedded_sbom(tmp_path: Path, data: bytes) -> None:
+    """The file is embedded on request, as text or, if not UTF-8, as binary."""
+    sbom = tmp_path / "sbom.json"
+    sbom.write_bytes(data)
+    checker = SbomChecker(str(sbom), compliance="ntia")
+    assert "contents" not in _run(checker)["artifacts"][0]
+    contents = _run(checker, embed_sbom=True)["artifacts"][0]["contents"]
+    if data.startswith(b"{"):
+        assert contents == {"text": data.decode()}
+    else:
+        assert contents == {"binary": "/wA="}
+
+
+@pytest.mark.parametrize("path", [SPDX2, NO_SUPPLIER2])
+@pytest.mark.parametrize("output", ["sarif", "sarif-sbom"])
+def test_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str, output: str
+) -> None:
+    """The log is the same on stdout, in a file, and in a second run."""
+    out_file = tmp_path / "out.sarif"
+    command = ["sbomcheck", str(DATA / path), "-r", output]
+    for argv in (command, [*command, "-o", str(out_file)]):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sys, "argv", argv)
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+        assert exc.value.code == (0 if path == SPDX2 else 1)
+    log = capsys.readouterr().out
+    assert log == out_file.read_text(encoding="utf-8")
+    run = json.loads(log)["runs"][0]
+    assert ("contents" in run["artifacts"][0]) == (output == "sarif-sbom")
+
+
+def test_write_failure(tmp_path: Path) -> None:
+    """A report file that cannot be written gives False."""
+    assert not print_output(
+        _check(SPDX2, "ntia"),
+        output_type="sarif",
+        output_file=str(tmp_path),
+        verbose=False,
+    )
