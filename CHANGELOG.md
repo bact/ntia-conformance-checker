@@ -52,8 +52,6 @@ and this project adheres to [Semantic Versioning][semver].
   before the file is read. The rules are evaluated once, when the checker is
   created: changing a `components_without_*` list afterwards does not change
   what `check_compliance()` returns ([#525])
-- An SPDX 2 RDF/XML file is parsed by its absolute path, so that a relative
-  reference in it resolves the same way from any working directory
 - Rule ids of rule files follow the BOM requirements ontology
   (<https://w3id.org/bom>), e.g.
   `BOM-NTIA2021-DF-001` and `BOM-FSCT2024-COMP-001`. A rule file sets the

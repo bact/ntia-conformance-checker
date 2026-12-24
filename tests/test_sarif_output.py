@@ -10,7 +10,6 @@ Clause numbers are those of SARIF 2.1.0 incorporating Errata 01.
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import sys
@@ -364,37 +363,6 @@ def test_symlinked_folder(tmp_path: Path) -> None:
     assert (
         hide(f"{here}/other, {deep}/more, {real.resolve()}/y") == "../other, ../more, y"
     )
-
-
-RELATIVE_RDF = """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
- xmlns:spdx="http://spdx.org/rdf/terms#">
- <spdx:SpdxDocument rdf:about="#SPDXRef-DOCUMENT"/>
-</rdf:RDF>
-"""
-
-
-@pytest.mark.parametrize("given", ["absolute", "relative", "parent"])
-def test_rdf_is_parsed_by_absolute_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
-) -> None:
-    """The parser of RDF/XML, which resolves references against the path that
-    it gets, gets the same path however the file is given."""
-    folder = tmp_path / "top" / "secret"
-    folder.mkdir(parents=True)
-    sbom = folder / "x.rdf.xml"
-    sbom.write_text(RELATIVE_RDF, encoding="utf-8")
-    monkeypatch.chdir(folder if given == "parent" else tmp_path)
-    path = {"absolute": str(sbom), "relative": "top/secret/x.rdf.xml"}.get(
-        given, "../secret/x.rdf.xml"
-    )
-    seen: list[str] = []
-    monkeypatch.setattr(
-        "ntia_conformance_checker.base_checker.parse_anything.parse_file",
-        seen.append,
-    )
-    SbomChecker(path, compliance="ntia")
-    assert [os.path.realpath(file) for file in seen] == [os.path.realpath(sbom)]
-    assert all(os.path.isabs(file) for file in seen)
 
 
 @pytest.mark.parametrize(

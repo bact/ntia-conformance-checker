@@ -154,8 +154,9 @@ def _path_hider(file: str) -> Callable[[str], str]:
             It finds the path as given, absolute, and resolved. The path
             of any other file becomes relative to the directory of the SBOM,
             as a parser resolves a relative reference in the SBOM against the
-            absolute path of the SBOM. Directories are also found in the
-            escaped form that ``repr()`` gives in error messages.
+            path of the SBOM. Directories are also found in the escaped form
+            that ``repr()`` gives in error messages. A directory given by a
+            relative path is kept: it cannot be told from text of the SBOM.
     """
     name = os.path.basename(file)
     if not name:
