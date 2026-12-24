@@ -127,21 +127,25 @@ def test_rules_and_results(standard: str, path: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "rule_id", "element"),
+    ("path", "rule_id", "element", "level"),
     [
-        (NO_SUPPLIER2, SUPPLIER_RULE, True),
-        (SPDX2, "BOM-FSCT2024-META-003", False),
+        (NO_SUPPLIER2, SUPPLIER_RULE, True, "error"),
+        (SPDX2, "BOM-FSCT2024-META-003", False, "warning"),
     ],
 )
 def test_fail_result(
-    monkeypatch: pytest.MonkeyPatch, path: str, rule_id: str, element: bool
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    rule_id: str,
+    element: bool,
+    level: str,
 ) -> None:
-    """A finding is located in the file, and at its component if it has one."""
+    """A finding has the level of its rule and is located in the file."""
     monkeypatch.chdir(DATA)
     checker = _check_rules(path, "ntia" if "NTIA" in rule_id else "fsct3")
     finding = checker.rule_results()[rule_id].findings[0]
     result = next(r for r in _run(checker)["results"] if r["ruleId"] == rule_id)
-    assert result["level"] == "error"
+    assert result["level"] == level
     (location,) = result["locations"]
     assert location["physicalLocation"]["artifactLocation"] == {
         "uri": path,
