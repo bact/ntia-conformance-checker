@@ -10,6 +10,7 @@ Clause numbers are those of SARIF 2.1.0 incorporating Errata 01.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -295,13 +296,7 @@ def test_other_paths_are_relative(tmp_path: Path, folder_name: str) -> None:
         ("/a/b/c/d.json", "See /a/b/c/x, /a/b/e, /a/f.", "See x, ../e, /a/f."),
         ("/a/b/c.json", "See https://x.org/a/b/d and x/a/b/d.", None),
         ("c.json", "See /a/b/d.", None),
-        (
-            "a/b/c.json",
-            "See a/b/d, a/e, a#f and x/a/b/d.",
-            "See d, ../e, a#f and x/a/b/d.",
-        ),
-        ("../../a/b/c.json", "See a/b/d and a/e.", "See d and ../e."),
-        ("./a#b/c.json", "See a#SPDXRef-A and a.", "See #SPDXRef-A and a."),
+        ("a/b/c.json", "See a/b/d and a/b/c.json.", "See a/b/d and c.json."),
     ],
 )
 def test_hidden_folders(file: str, text: str, expected: str | None) -> None:
@@ -349,14 +344,57 @@ def test_path_is_hidden(
 
 
 def test_relative_path_in_longer_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A path that ends with the given path is kept; one under its directory
-    is shown without the directory."""
+    """A path in the SBOM that only contains the given path is kept."""
     monkeypatch.chdir(DATA)
     checker = SbomChecker(SPDX2, compliance="ntia")
     text = f"See other/{SPDX2} and {SPDX2}/part."
     checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
-    shown = f"See other/{SPDX2} and {Path(SPDX2).name}/part."
-    assert shown in {r["message"]["text"] for r in _run(checker)["results"]}
+    assert text in {r["message"]["text"] for r in _run(checker)["results"]}
+
+
+def test_symlinked_folder(tmp_path: Path) -> None:
+    """Through a link, a directory is shown as seen from the given path."""
+    real = tmp_path / "n" / "deep" / "plain"
+    real.mkdir(parents=True)
+    link = tmp_path / "n" / "link"
+    link.symlink_to(real)
+    file = str(link / "x.rdf")
+    hide = report_sarif._path_hider(file)  # pylint: disable=protected-access
+    here, deep = tmp_path.resolve() / "n", real.resolve().parent
+    assert (
+        hide(f"{here}/other, {deep}/more, {real.resolve()}/y") == "../other, ../more, y"
+    )
+
+
+RELATIVE_RDF = """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:spdx="http://spdx.org/rdf/terms#">
+ <spdx:SpdxDocument rdf:about="#SPDXRef-DOCUMENT"/>
+</rdf:RDF>
+"""
+
+
+@pytest.mark.parametrize("given", ["absolute", "relative", "parent"])
+def test_rdf_is_parsed_by_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    """The parser of RDF/XML, which resolves references against the path that
+    it gets, gets the same path however the file is given."""
+    folder = tmp_path / "top" / "secret"
+    folder.mkdir(parents=True)
+    sbom = folder / "x.rdf.xml"
+    sbom.write_text(RELATIVE_RDF, encoding="utf-8")
+    monkeypatch.chdir(folder if given == "parent" else tmp_path)
+    path = {"absolute": str(sbom), "relative": "top/secret/x.rdf.xml"}.get(
+        given, "../secret/x.rdf.xml"
+    )
+    seen: list[str] = []
+    monkeypatch.setattr(
+        "ntia_conformance_checker.base_checker.parse_anything.parse_file",
+        seen.append,
+    )
+    SbomChecker(path, compliance="ntia")
+    assert [os.path.realpath(file) for file in seen] == [os.path.realpath(sbom)]
+    assert all(os.path.isabs(file) for file in seen)
 
 
 @pytest.mark.parametrize(

@@ -521,6 +521,19 @@ class BaseChecker(ABC):
         """
         return self.adapter.get_total_number_components()
 
+    def _path_to_parse(self) -> str:
+        """
+        Get the path to give to the SPDX 2 parser.
+
+        Returns:
+            str: The path of the file; absolute for RDF/XML, where a relative
+                reference in the file is resolved against this path, so that
+                the result does not depend on the working directory.
+        """
+        if self.file.lower().endswith((".rdf", ".rdf.xml")):
+            return os.path.abspath(self.file)
+        return self.file
+
     def parse_file(self) -> Document | None:
         """
         Parse SPDX 2 SBOM document.
@@ -540,7 +553,7 @@ class BaseChecker(ABC):
             # Annotate as `object` to avoid differences between local and CI
             # mypy stubs for `parse_anything.parse_file`. Casting to
             # `Document` below makes the return type explicit for callers.
-            doc: object = parse_anything.parse_file(self.file)
+            doc: object = parse_anything.parse_file(self._path_to_parse())
         except SPDXParsingError as err:
             # err.get_messages() is untyped in spdx-tools; cast to Any to
             # silence mypy's "no-untyped-call" check in typed contexts.

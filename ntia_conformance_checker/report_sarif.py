@@ -121,8 +121,8 @@ def _folder_replacements(paths: list[str]) -> dict[str, str]:
     Map the directories above the SBOM file to what a text shows for them.
 
     Args:
-        paths: Paths of the SBOM file; the first one that has a directory
-            decides what is shown for it.
+        paths: Absolute paths of the SBOM file; the first one that has a
+            directory decides what is shown for it.
 
     Returns:
         dict[str, str]: Directory prefix, also as ``repr()`` gives it, to its
@@ -134,8 +134,7 @@ def _folder_replacements(paths: list[str]) -> dict[str, str]:
     found: dict[str, str] = {}
     for path in paths:
         folder, up = os.path.dirname(path), ""
-        deep = 1 if os.path.isabs(path) else -1
-        while folder.strip(os.sep) and (not up or folder.count(os.sep) > deep):
+        while folder.strip(os.sep) and (not up or folder.count(os.sep) > 1):
             found.setdefault(folder + os.sep, up)
             folder, up = os.path.dirname(folder), up + "../"
         if "#" in os.path.dirname(path):
@@ -155,9 +154,8 @@ def _path_hider(file: str) -> Callable[[str], str]:
             It finds the path as given, absolute, and resolved. The path
             of any other file becomes relative to the directory of the SBOM,
             as a parser resolves a relative reference in the SBOM against the
-            path of the SBOM, absolute or as given without leading ``./`` and
-            ``../``. Directories are also found in the escaped form that
-            ``repr()`` gives in error messages.
+            absolute path of the SBOM. Directories are also found in the
+            escaped form that ``repr()`` gives in error messages.
     """
     name = os.path.basename(file)
     if not name:
@@ -169,13 +167,7 @@ def _path_hider(file: str) -> Callable[[str], str]:
         if os.path.isabs(path) or path != name:
             patterns.append(rf"{start}{re.escape(path)}(?![\w/\\-])")
     pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
-    given = os.path.normpath(file)
-    while given.startswith(os.pardir + os.sep):
-        given = given[len(os.pardir + os.sep) :]
-    folders = _folder_replacements(
-        [os.path.abspath(file), os.path.realpath(file)]
-        + ([] if os.path.isabs(given) else [given])
-    )
+    folders = _folder_replacements([os.path.abspath(file), os.path.realpath(file)])
     if not folders:
         return lambda text: pattern.sub(lambda _: name, text)
     prefixes = sorted(
