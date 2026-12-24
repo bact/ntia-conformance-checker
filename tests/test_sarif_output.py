@@ -264,8 +264,10 @@ def test_other_paths_are_relative(tmp_path: Path, folder_name: str) -> None:
     }
     if "#" in folder_name:  # A parser takes the rest of the path for a fragment.
         resolved[f"{str(here).split('#', 1)[0]}#SPDXRef-D"] = "#SPDXRef-D"
+        resolved[f"{str(here).split('#', 1)[0]}b/x#SPDXRef-E"] = "../ab/x#SPDXRef-E"
+    resolved[f"{here}/"] = "."
     checker.floating_component_ids = set(resolved)
-    text = f"No {str(here / 'other.json')!r} or {here / 'more.json'}."
+    text = f"No {str(here / 'other.json')!r} or {here / 'more.json'} in {str(sbom)!r}."
     checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
     run = _run(checker)
     names = {
@@ -276,7 +278,7 @@ def test_other_paths_are_relative(tmp_path: Path, folder_name: str) -> None:
     }
     assert set(resolved.values()) <= names
     texts = {result["message"]["text"] for result in run["results"]}
-    assert "No 'other.json' or more.json." in texts
+    assert "No 'other.json' or more.json in 'sbom.json'." in texts
     log = json.dumps(run, ensure_ascii=False)
     assert str(tmp_path) not in log and repr(str(tmp_path))[1:-1] not in log
 
@@ -293,6 +295,13 @@ def test_other_paths_are_relative(tmp_path: Path, folder_name: str) -> None:
         ("/a/b/c/d.json", "See /a/b/c/x, /a/b/e, /a/f.", "See x, ../e, /a/f."),
         ("/a/b/c.json", "See https://x.org/a/b/d and x/a/b/d.", None),
         ("c.json", "See /a/b/d.", None),
+        (
+            "a/b/c.json",
+            "See a/b/d, a/e, a#f and x/a/b/d.",
+            "See d, ../e, a#f and x/a/b/d.",
+        ),
+        ("../../a/b/c.json", "See a/b/d and a/e.", "See d and ../e."),
+        ("./a#b/c.json", "See a#SPDXRef-A and a.", "See #SPDXRef-A and a."),
     ],
 )
 def test_hidden_folders(file: str, text: str, expected: str | None) -> None:
@@ -340,12 +349,14 @@ def test_path_is_hidden(
 
 
 def test_relative_path_in_longer_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A path in the SBOM that only contains the given path is kept."""
+    """A path that ends with the given path is kept; one under its directory
+    is shown without the directory."""
     monkeypatch.chdir(DATA)
     checker = SbomChecker(SPDX2, compliance="ntia")
     text = f"See other/{SPDX2} and {SPDX2}/part."
     checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
-    assert text in {r["message"]["text"] for r in _run(checker)["results"]}
+    shown = f"See other/{SPDX2} and {Path(SPDX2).name}/part."
+    assert shown in {r["message"]["text"] for r in _run(checker)["results"]}
 
 
 @pytest.mark.parametrize(

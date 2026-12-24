@@ -116,12 +116,13 @@ def _warn_of_link_syntax(run: dict[str, Any]) -> None:
         )
 
 
-def _folder_replacements(paths: set[str]) -> dict[str, str]:
+def _folder_replacements(paths: list[str]) -> dict[str, str]:
     """
     Map the directories above the SBOM file to what a text shows for them.
 
     Args:
-        paths: Absolute paths of the SBOM file.
+        paths: Paths of the SBOM file; the first one that has a directory
+            decides what is shown for it.
 
     Returns:
         dict[str, str]: Directory prefix, also as ``repr()`` gives it, to its
@@ -133,10 +134,11 @@ def _folder_replacements(paths: set[str]) -> dict[str, str]:
     found: dict[str, str] = {}
     for path in paths:
         folder, up = os.path.dirname(path), ""
-        while folder.strip(os.sep) and (not up or folder.count(os.sep) > 1):
+        deep = 1 if os.path.isabs(path) else -1
+        while folder.strip(os.sep) and (not up or folder.count(os.sep) > deep):
             found.setdefault(folder + os.sep, up)
             folder, up = os.path.dirname(folder), up + "../"
-        if "#" in path:
+        if "#" in os.path.dirname(path):
             found.setdefault(path.split("#", 1)[0], "")
     return {**{repr(key)[1:-1]: value for key, value in found.items()}, **found}
 
@@ -150,11 +152,12 @@ def _path_hider(file: str) -> Callable[[str], str]:
 
     Returns:
         Callable[[str], str]: Replaces the path in a text by the file name.
-            It finds the path as given, absolute, and resolved, also in the
-            escaped form that ``repr()`` gives in error messages. The
-            absolute path of any other file becomes relative to the directory
-            of the SBOM, as a parser resolves a relative reference in the
-            SBOM against the path of the SBOM.
+            It finds the path as given, absolute, and resolved. The path
+            of any other file becomes relative to the directory of the SBOM,
+            as a parser resolves a relative reference in the SBOM against the
+            path of the SBOM, absolute or as given without leading ``./`` and
+            ``../``. Directories are also found in the escaped form that
+            ``repr()`` gives in error messages.
     """
     name = os.path.basename(file)
     if not name:
@@ -162,11 +165,17 @@ def _path_hider(file: str) -> Callable[[str], str]:
     start = r"(?<![\w./\\-])"  # Not a part of a longer path.
     patterns = []
     paths = {file, os.path.abspath(file), os.path.realpath(file)}
-    for path in {*paths, *(repr(path)[1:-1] for path in paths)}:
+    for path in paths:
         if os.path.isabs(path) or path != name:
             patterns.append(rf"{start}{re.escape(path)}(?![\w/\\-])")
     pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
-    folders = _folder_replacements({path for path in paths if os.path.isabs(path)})
+    given = os.path.normpath(file)
+    while given.startswith(os.pardir + os.sep):
+        given = given[len(os.pardir + os.sep) :]
+    folders = _folder_replacements(
+        [os.path.abspath(file), os.path.realpath(file)]
+        + ([] if os.path.isabs(given) else [given])
+    )
     if not folders:
         return lambda text: pattern.sub(lambda _: name, text)
     prefixes = sorted(
@@ -266,7 +275,7 @@ def _hide_path_in_locations(
     """
     for location in result["locations"]:
         for logical in location.get("logicalLocations", []):
-            logical["name"] = hide_path(logical["name"])
+            logical["name"] = hide_path(logical["name"]) or os.curdir
 
 
 # ---- Problems in the SBOM document ----------------------------------------
