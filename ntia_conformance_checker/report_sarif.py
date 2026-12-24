@@ -426,7 +426,8 @@ def _rule_results(
 
     Returns:
         list[dict[str, Any]]: One result per finding if ``missing``, one if
-            ``present`` or ``not-applicable``, none if ``out-of-scope``.
+            ``present`` or ``not-applicable``, none if ``out-of-scope`` or
+            ``not-checked``.
     """
     what = rule.element_description or rule.slug
     entries: list[tuple[str, str, list[dict[str, Any]]]] = []
@@ -588,7 +589,7 @@ def report_sarif(
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
         for rule in spec.emitted_rules():
             result = outcomes[spec.rule_id(rule)]
-            checked = result.outcome != "out-of-scope"
+            checked = result.outcome not in ("out-of-scope", "not-checked")
             driver["rules"].append(_descriptor(spec, rule, checked))
             if checker.doc:
                 results += _rule_results(checker, spec, rule, result, hide_path)

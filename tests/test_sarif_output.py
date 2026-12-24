@@ -41,6 +41,8 @@ NO_SHA512 = "bsi/missing_sha512_hash.json"
 UNORDERED = "graph_connectivity/unordered_output/unordered_output_spdx3.json"
 SUPPLIER_RULE = "BOM-NTIA2021-DF-001"
 
+UNCHECKED = ("out-of-scope", "not-checked")
+
 
 def _check(path: str, compliance: str) -> BaseChecker:
     """Check a file under ``tests/data``."""
@@ -94,7 +96,7 @@ def test_rules_and_results(standard: str, path: str) -> None:
     for rule in spec.emitted_rules():
         rule_id = spec.rule_id(rule)
         assert rules[rule_id]["defaultConfiguration"] == {
-            "enabled": outcomes[rule_id].outcome != "out-of-scope",
+            "enabled": outcomes[rule_id].outcome not in UNCHECKED,
             "level": spec.severity(rule),
         }
         assert rules[rule_id]["helpUri"] == spec.rule_uri(rule)
@@ -107,13 +109,14 @@ def test_rules_and_results(standard: str, path: str) -> None:
             "toolComponent": {"name": taxonomy["name"], "guid": taxonomy["guid"]},
         }
         unchecked = "did not check it" in rules[rule_id]["fullDescription"]["text"]
-        assert unchecked == (outcomes[rule_id].outcome == "out-of-scope")
+        assert unchecked == (outcomes[rule_id].outcome in UNCHECKED)
 
         kinds = [r["kind"] for r in run["results"] if r["ruleId"] == rule_id]
         expected: dict[str, list[str]] = {
             "present": ["pass"],
             "missing": ["fail"] * len(outcomes[rule_id].findings),
             "out-of-scope": [],
+            "not-checked": [],
         }
         assert kinds == expected[outcomes[rule_id].outcome]
 
