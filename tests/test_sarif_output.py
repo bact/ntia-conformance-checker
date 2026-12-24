@@ -248,24 +248,58 @@ def test_message_is_literal(
     assert caplog.text.count("have link syntax") == ("](" in name)
 
 
-def test_other_file_in_directory_is_hidden(tmp_path: Path) -> None:
-    """An element id that a parser resolved against the SBOM path has no directory."""
-    sbom = tmp_path / "sbóm x.json"
-    shutil.copy(DATA / NO_SUPPLIER2, sbom)
+@pytest.mark.parametrize("folder_name", ["plain", "sbóm x", "a#b", "a\\b"])
+def test_other_paths_are_relative(tmp_path: Path, folder_name: str) -> None:
+    """A path that a parser resolved against the SBOM path has no directory."""
+    folder = tmp_path / "top" / folder_name
+    folder.mkdir(parents=True)
+    sbom = folder / "sbom.json"
+    shutil.copy(DATA / SPDX2, sbom)
     checker = SbomChecker(str(sbom), compliance="ntia")
-    resolved = f"{sbom.resolve()}#SPDXRef-A"
-    checker.floating_component_ids = [resolved]
-    checker.parsing_errors.append(f"No {sbom.resolve().parent}/other.json, {sbom!r}")
+    here, above = sbom.resolve().parent, sbom.resolve().parent.parent
+    resolved = {
+        f"{here}/other.json#SPDXRef-A": "other.json#SPDXRef-A",
+        f"{above}/o/x#SPDXRef-B": "../o/x#SPDXRef-B",
+        f"{above.parent}/x#SPDXRef-C": "../../x#SPDXRef-C",
+    }
+    if "#" in folder_name:  # A parser takes the rest of the path for a fragment.
+        resolved[f"{str(here).split('#', 1)[0]}#SPDXRef-D"] = "#SPDXRef-D"
+    checker.floating_component_ids = set(resolved)
+    text = f"No {str(here / 'other.json')!r} or {here / 'more.json'}."
+    checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
     run = _run(checker)
-    names = [
+    names = {
         logical["name"]
         for result in run["results"]
         for location in result["locations"]
         for logical in location.get("logicalLocations", [])
-    ]
-    assert f"{sbom.name}#SPDXRef-A" in names
-    assert str(tmp_path) not in json.dumps(run, ensure_ascii=False)
-    assert repr(str(tmp_path))[1:-1] not in json.dumps(run, ensure_ascii=False)
+    }
+    assert set(resolved.values()) <= names
+    texts = {result["message"]["text"] for result in run["results"]}
+    assert "No 'other.json' or more.json." in texts
+    log = json.dumps(run, ensure_ascii=False)
+    assert str(tmp_path) not in log and repr(str(tmp_path))[1:-1] not in log
+
+
+@pytest.mark.parametrize(
+    ("file", "text", "expected"),
+    [
+        ("/usr/a.json", "See /usr/bin/x.", "See bin/x."),
+        (
+            "/usr/local/a.json",
+            "See /usr/bin/x and /usr/local/b.",
+            "See /usr/bin/x and b.",
+        ),
+        ("/a/b/c/d.json", "See /a/b/c/x, /a/b/e, /a/f.", "See x, ../e, /a/f."),
+        ("/a/b/c.json", "See https://x.org/a/b/d and x/a/b/d.", None),
+        ("c.json", "See /a/b/d.", None),
+    ],
+)
+def test_hidden_folders(file: str, text: str, expected: str | None) -> None:
+    """Only the directory of the SBOM and those above it, but not one under
+    the root alone, are hidden, and only at the start of a path."""
+    hide = report_sarif._path_hider(file)  # pylint: disable=protected-access
+    assert hide(text) == (expected or text)
 
 
 def test_path_in_longer_text_is_kept() -> None:

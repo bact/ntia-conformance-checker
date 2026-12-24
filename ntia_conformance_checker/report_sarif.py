@@ -116,6 +116,31 @@ def _warn_of_link_syntax(run: dict[str, Any]) -> None:
         )
 
 
+def _folder_replacements(paths: set[str]) -> dict[str, str]:
+    """
+    Map the directories above the SBOM file to what a text shows for them.
+
+    Args:
+        paths: Absolute paths of the SBOM file.
+
+    Returns:
+        dict[str, str]: Directory prefix, also as ``repr()`` gives it, to its
+            replacement: nothing for the directory of the file, ``../`` for
+            each level above it. A directory directly under the root is
+            included only if the file is in it. The path up to a ``#`` in it
+            is included too, as a parser takes the rest for a fragment.
+    """
+    found: dict[str, str] = {}
+    for path in paths:
+        folder, up = os.path.dirname(path), ""
+        while folder.strip(os.sep) and (not up or folder.count(os.sep) > 1):
+            found.setdefault(folder + os.sep, up)
+            folder, up = os.path.dirname(folder), up + "../"
+        if "#" in path:
+            found.setdefault(path.split("#", 1)[0], "")
+    return {**{repr(key)[1:-1]: value for key, value in found.items()}, **found}
+
+
 def _path_hider(file: str) -> Callable[[str], str]:
     """
     Make a function that hides the directory of the SBOM file.
@@ -126,10 +151,10 @@ def _path_hider(file: str) -> Callable[[str], str]:
     Returns:
         Callable[[str], str]: Replaces the path in a text by the file name.
             It finds the path as given, absolute, and resolved, also in the
-            escaped form that ``repr()`` gives in error messages. It also
-            removes the absolute directory from the path of any other file in
-            it, as a parser resolves a relative reference in the SBOM against
-            the path of the SBOM.
+            escaped form that ``repr()`` gives in error messages. The
+            absolute path of any other file becomes relative to the directory
+            of the SBOM, as a parser resolves a relative reference in the
+            SBOM against the path of the SBOM.
     """
     name = os.path.basename(file)
     if not name:
@@ -141,16 +166,24 @@ def _path_hider(file: str) -> Callable[[str], str]:
         if os.path.isabs(path) or path != name:
             patterns.append(rf"{start}{re.escape(path)}(?![\w/\\-])")
     pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
-    folders = {os.path.dirname(path) for path in paths if os.path.isabs(path)}
-    folders = {*folders, *(repr(folder)[1:-1] for folder in folders)}
-    prefixes = sorted(
-        (re.escape(folder + os.sep) for folder in folders if folder.strip(os.sep)),
-        key=lambda p: (-len(p), p),
-    )
-    if not prefixes:
+    folders = _folder_replacements({path for path in paths if os.path.isabs(path)})
+    if not folders:
         return lambda text: pattern.sub(lambda _: name, text)
-    folder_pattern = re.compile(start + "(?:" + "|".join(prefixes) + ")")
-    return lambda text: folder_pattern.sub("", pattern.sub(lambda _: name, text))
+    prefixes = sorted(
+        folders, key=lambda prefix: (-len(prefix), prefix.endswith(os.sep), prefix)
+    )
+    folder_pattern = re.compile(
+        start
+        + "(?:"
+        + "|".join(
+            re.escape(prefix) + ("" if prefix.endswith(os.sep) else "(?=#)")
+            for prefix in prefixes
+        )
+        + ")"
+    )
+    return lambda text: folder_pattern.sub(
+        lambda match: folders[match.group(0)], pattern.sub(lambda _: name, text)
+    )
 
 
 # ---- Artifact and locations -----------------------------------------------
