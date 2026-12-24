@@ -203,6 +203,8 @@ sbomcheck sbom.json --output sarif --output-file report.sarif
   would be checked is `missing` in `ruleOutcomes`. There is no log at all if
   the SPDX version of the file cannot be detected or is not supported.
 - `sarif-sbom` also puts the contents of the SBOM file in the log.
+- Text from the SBOM is shown as plain text. If it has link syntax, such as
+  `[text](address)`, it is escaped and a warning is logged.
 
 To analyze an SPDX 3 JSON file, run:
 

@@ -24,6 +24,7 @@ its rules, their categories, and the result of each rule.
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import re
 import uuid
@@ -87,11 +88,15 @@ def _message(text: str) -> dict[str, str]:
         dict[str, str]: The message, with braces doubled so that they are not
             placeholders (§3.11.5). If the text has ``](``, which every
             embedded link needs, its backslashes and square brackets are
-            escaped so that none is a link; elsewhere they may appear
-            unescaped (§3.11.6).
+            escaped so that none is a link, and a warning is logged;
+            elsewhere they may appear unescaped (§3.11.6).
     """
     text = text.replace("{", "{{").replace("}", "}}")
     if "](" in text:
+        logging.warning(
+            "Text that has link syntax is shown as plain text in the SARIF log: %.200r",
+            text,
+        )
         text = re.sub(r"([\\\[\]])", r"\\\1", text)
     return {"text": text}
 
@@ -114,9 +119,7 @@ def _path_hider(file: str) -> Callable[[str], str]:
     patterns = []
     paths = {file, os.path.abspath(file), os.path.realpath(file)}
     for path in {*paths, *(repr(path)[1:-1] for path in paths)}:
-        if os.path.isabs(path):
-            patterns.append(re.escape(path))
-        elif path != name:  # Not a part of a longer path.
+        if os.path.isabs(path) or path != name:  # Not a part of a longer path.
             patterns.append(rf"(?<![\w./\\-]){re.escape(path)}(?![\w/\\-])")
     pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
     return lambda text: pattern.sub(lambda _: name, text)

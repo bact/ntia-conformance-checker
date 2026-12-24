@@ -27,6 +27,7 @@ from ntia_conformance_checker import (
     RuleBasedChecker,
     SbomChecker,
     main,
+    report_sarif,
 )
 from ntia_conformance_checker.cli_utils import print_output
 from ntia_conformance_checker.registry import get_spec
@@ -223,8 +224,14 @@ def test_taxon_guids_are_stable() -> None:
         (r"C:\a [b] {c}", r"C:\a [b] {{c}}"),
     ],
 )
-def test_message_is_literal(tmp_path: Path, name: str, expected: str) -> None:
-    """Text from the SBOM makes no placeholder (§3.11.5) or link (§3.11.6)."""
+def test_message_is_literal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, name: str, expected: str
+) -> None:
+    """
+    Text from the SBOM makes no placeholder (§3.11.5) or link (§3.11.6).
+
+    Escaping link syntax is logged as a warning.
+    """
     text = (DATA / NO_SUPPLIER2).read_text(encoding="utf-8")
     sbom = tmp_path / "sbom.json"
     sbom.write_text(text.replace('"glibc"', json.dumps(name)), encoding="utf-8")
@@ -234,6 +241,14 @@ def test_message_is_literal(tmp_path: Path, name: str, expected: str) -> None:
     # The syntax of §3.11.6, up to the link destination.
     link = re.compile(r"\[([^\\\[\]]|\\[\\\[\]])*\]\(")
     assert not any(link.search(text) for text in texts)
+    assert ("has link syntax" in caplog.text) is ("](" in name)
+
+
+def test_path_in_longer_text_is_kept() -> None:
+    """A path is hidden only where it stands alone, not inside an address."""
+    hide = report_sarif._path_hider("/sbom.json")  # pylint: disable=protected-access
+    address = "http://example.com/sbom.json#SPDXRef-A"
+    assert hide(f"'{address}' and '/sbom.json'") == f"'{address}' and 'sbom.json'"
 
 
 @pytest.mark.parametrize("given", ["absolute", "relative", "symlink"])
