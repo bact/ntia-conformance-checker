@@ -14,8 +14,9 @@ and the verdict. A checker that evaluates a :class:`~.spec.Spec` also reports
 its rules, their categories, and the result of each rule.
 
 * A failure to parse the SBOM is a notification: it concerns the operation of
-  the tool, and the run failed (§3.58.1, §3.58.6). Such a run has no results,
-  as no rule was evaluated.
+  the tool, and the run failed (§3.58.1, §3.58.6). Such a run has no results.
+  A checker with rules still gives their outcomes in ``run.properties``: each
+  rule it would check is ``missing``, as nothing was found.
 * Any other problem concerns the SBOM, so it is a result, not a notification
   (§3.58.1 "General").
 """
@@ -24,13 +25,14 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import uuid
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from .base_checker import BaseChecker
     from .model import RuleResult
@@ -42,11 +44,16 @@ _TOOL_NAME = "ntia-conformance-checker"
 _TOOL_URI = "https://github.com/spdx/ntia-conformance-checker"
 
 _PARSING_ERROR = "spdx.parsing-error"
+_VALIDATION_MESSAGE = "spdx.validation-message"
+_CONFORMANCE_MESSAGE = "spdx.conformance-message"
+
+# URI base id of the directory of the SBOM file (§3.4.4 "uriBaseId property").
+_SBOM_DIR = "SBOMDIR"
 
 # Problems in the SBOM document that any checker can report, whatever the
 # compliance standard: rule id -> (name, level, description).
 _DOCUMENT_RULES: dict[str, tuple[str, str, str]] = {
-    "spdx.validation-message": (
+    _VALIDATION_MESSAGE: (
         "SpdxValidationMessage",
         "error",
         "An SBOM must be valid under its SPDX specification.",
@@ -61,10 +68,10 @@ _DOCUMENT_RULES: dict[str, tuple[str, str, str]] = {
         "warning",
         "A component that is not connected to the SBOM root is not checked.",
     ),
-    "spdx.conformance-message": (
+    _CONFORMANCE_MESSAGE: (
         "SpdxConformanceMessage",
         "warning",
-        "The SBOM has a form that the compliance check cannot fully use.",
+        "The compliance check has a remark on the SBOM or on the check itself.",
     ),
 }
 
@@ -78,11 +85,41 @@ def _message(text: str) -> dict[str, str]:
 
     Returns:
         dict[str, str]: The message, with braces doubled so that they are not
-            placeholders (§3.11.5), and ``](`` escaped so that it does not
-            make an embedded link (§3.11.6).
+            placeholders (§3.11.5). If the text has ``](``, which every
+            embedded link needs, its backslashes and square brackets are
+            escaped so that none is a link; elsewhere they may appear
+            unescaped (§3.11.6).
     """
     text = text.replace("{", "{{").replace("}", "}}")
-    return {"text": text.replace("](", "\\](")}
+    if "](" in text:
+        text = re.sub(r"([\\\[\]])", r"\\\1", text)
+    return {"text": text}
+
+
+def _path_hider(file: str) -> Callable[[str], str]:
+    """
+    Make a function that hides the directory of the SBOM file.
+
+    Args:
+        file: The path of the file, as given to the checker.
+
+    Returns:
+        Callable[[str], str]: Replaces the path in a text by the file name.
+            It finds the path as given, absolute, and resolved, also in the
+            escaped form that ``repr()`` gives in error messages.
+    """
+    name = os.path.basename(file)
+    if not name:
+        return lambda text: text
+    patterns = []
+    paths = {file, os.path.abspath(file), os.path.realpath(file)}
+    for path in {*paths, *(repr(path)[1:-1] for path in paths)}:
+        if os.path.isabs(path):
+            patterns.append(re.escape(path))
+        elif path != name:  # Not a part of a longer path.
+            patterns.append(rf"(?<![\w./\\-]){re.escape(path)}(?![\w/\\-])")
+    pattern = re.compile("|".join(sorted(patterns, key=lambda p: (-len(p), p))))
+    return lambda text: pattern.sub(lambda _: name, text)
 
 
 # ---- Artifact and locations -----------------------------------------------
@@ -97,13 +134,14 @@ def _artifact(checker: BaseChecker, embed_sbom: bool) -> dict[str, Any]:
         embed_sbom: Whether to include the contents of the file.
 
     Returns:
-        dict[str, Any]: The artifact. It is located by file name only, so the
-            log does not depend on, or disclose, the directory. The contents
-            are left out if the file cannot be read.
+        dict[str, Any]: The artifact. It is located by file name, relative to
+            a base that the run does not resolve, so the log does not depend
+            on, or disclose, the directory (§3.4.4, §3.14.14 NOTE 1). The
+            contents are left out if the file cannot be read.
     """
     name = os.fsencode(os.path.basename(checker.file))
     artifact: dict[str, Any] = {
-        "location": {"uri": quote(name)},
+        "location": {"uri": quote(name), "uriBaseId": _SBOM_DIR},
         "roles": ["analysisTarget"],
     }
     if embed_sbom:
@@ -140,8 +178,10 @@ def _locations(
     """
     location: dict[str, Any] = {}
     if checker.file:
-        uri = _artifact(checker, embed_sbom=False)["location"]["uri"]
-        location["physicalLocation"] = {"artifactLocation": {"uri": uri, "index": 0}}
+        artifact = _artifact(checker, embed_sbom=False)
+        location["physicalLocation"] = {
+            "artifactLocation": {**artifact["location"], "index": 0}
+        }
     if element_id or name:
         logical: dict[str, Any] = {"name": element_id or name, "kind": kind}
         if name:
@@ -165,8 +205,8 @@ def _document_problems(checker: BaseChecker) -> Iterator[tuple[str, str, str, st
             an empty string, kind of the element).
     """
     for rule_id, messages in (
-        ("spdx.validation-message", checker.validation_messages),
-        ("spdx.conformance-message", checker.conformance_messages),
+        (_VALIDATION_MESSAGE, checker.validation_messages),
+        (_CONFORMANCE_MESSAGE, checker.conformance_messages),
     ):
         for message in messages:
             context = message.context
@@ -183,12 +223,40 @@ def _document_problems(checker: BaseChecker) -> Iterator[tuple[str, str, str, st
         yield "spdx.floating-component", text, component_id, "package"
 
 
-def _document_results(checker: BaseChecker) -> list[dict[str, Any]]:
+def _document_level(checker: BaseChecker, rule_id: str, text: str) -> str:
+    """
+    Get the severity of a problem in the SBOM document (§3.27.10 "level property").
+
+    A conformance message is a ``note``, "a minor problem or an opportunity to
+    improve", if it is an advisory, as that never affects the verdict. Any
+    other one is an ``error``, "a serious problem", if the SBOM is not
+    conformant, as it may be the reason, and otherwise a ``warning``.
+
+    Args:
+        checker: The checker of a parsed SBOM.
+        rule_id: A key of ``_DOCUMENT_RULES``.
+        text: The text of the problem.
+
+    Returns:
+        str: The level; that of the rule if it is not a conformance message.
+    """
+    if rule_id == _CONFORMANCE_MESSAGE:
+        if text.startswith("Advisory:"):
+            return "note"
+        if not checker.compliant:
+            return "error"
+    return _DOCUMENT_RULES[rule_id][1]
+
+
+def _document_results(
+    checker: BaseChecker, hide_path: Callable[[str], str]
+) -> list[dict[str, Any]]:
     """
     Report the problems that do not depend on the rules of a standard.
 
     Args:
         checker: The checker of a parsed SBOM.
+        hide_path: Hides the directory of the SBOM file in a text.
 
     Returns:
         list[dict[str, Any]]: One result per problem, sorted, as problems may
@@ -198,8 +266,8 @@ def _document_results(checker: BaseChecker) -> list[dict[str, Any]]:
         {
             "ruleId": rule_id,
             "kind": "fail",
-            "level": _DOCUMENT_RULES[rule_id][1],
-            "message": _message(text),
+            "level": _document_level(checker, rule_id, text),
+            "message": _message(hide_path(text)),
             "locations": _locations(checker, element_id, kind),
         }
         for rule_id, text, element_id, kind in sorted(_document_problems(checker))
@@ -207,6 +275,19 @@ def _document_results(checker: BaseChecker) -> list[dict[str, Any]]:
 
 
 # ---- Rules and taxonomy ---------------------------------------------------
+
+
+def _guid(name: str) -> str:
+    """
+    Derive a GUID-valued string (§3.5.3) from a name.
+
+    Args:
+        name: A name that is unique among the names used in the log.
+
+    Returns:
+        str: The GUID, always the same for the same name.
+    """
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{_TOOL_URI}#{name}"))
 
 
 def _taxonomy_ref(spec: Spec) -> dict[str, str]:
@@ -221,10 +302,23 @@ def _taxonomy_ref(spec: Spec) -> dict[str, str]:
             "toolComponent lookup"); derived from the name, so it is stable.
     """
     name = spec.taxonomies.category
-    return {
-        "name": name,
-        "guid": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{_TOOL_URI}#{name}")),
-    }
+    return {"name": name, "guid": _guid(name)}
+
+
+def _taxon_ref(spec: Spec, category_id: str) -> dict[str, str]:
+    """
+    Refer to a category within the taxonomy of a standard.
+
+    Args:
+        spec: A standard that names its category taxonomy.
+        category_id: The id of the category.
+
+    Returns:
+        dict[str, str]: The id, and the GUID that a reference needs (§3.52.2
+            "Constraints"); derived from the names, so it is stable.
+    """
+    guid = _guid(f"{spec.taxonomies.category}/{category_id}")
+    return {"id": category_id, "guid": guid}
 
 
 def _taxonomy(spec: Spec) -> dict[str, Any]:
@@ -244,7 +338,7 @@ def _taxonomy(spec: Spec) -> dict[str, Any]:
         "shortDescription": _message(f"Categories of {spec.title}."),
         "taxa": [
             {
-                "id": category.id,
+                **_taxon_ref(spec, category.id),
                 "name": category.title,
                 "shortDescription": _message(
                     category.description or f"{category.title} of {spec.title}."
@@ -287,7 +381,8 @@ def _descriptor(spec: Spec, rule: SpecRule, checked: bool) -> dict[str, Any]:
     uri = spec.rule_uri(rule)
     relationships = []
     if spec.taxonomies.category:  # §3.53.3 "kinds property"
-        target = {"id": rule.spec_category, "toolComponent": _taxonomy_ref(spec)}
+        taxon = _taxon_ref(spec, rule.spec_category)
+        target = {**taxon, "toolComponent": _taxonomy_ref(spec)}
         relationships.append({"target": target, "kinds": ["superset"]})
     return {
         "id": spec.rule_id(rule),
@@ -306,7 +401,11 @@ def _descriptor(spec: Spec, rule: SpecRule, checked: bool) -> dict[str, Any]:
 
 
 def _rule_results(
-    checker: BaseChecker, spec: Spec, rule: SpecRule, result: RuleResult
+    checker: BaseChecker,
+    spec: Spec,
+    rule: SpecRule,
+    result: RuleResult,
+    hide_path: Callable[[str], str],
 ) -> list[dict[str, Any]]:
     """
     Report the result of a rule (§3.27 "result object").
@@ -320,6 +419,7 @@ def _rule_results(
         spec: The standard.
         rule: A rule of the standard.
         result: The result of the rule.
+        hide_path: Hides the directory of the SBOM file in a text.
 
     Returns:
         list[dict[str, Any]]: One result per finding if ``missing``, one if
@@ -348,7 +448,7 @@ def _rule_results(
             "ruleId": result.rule_id,
             "kind": kind,
             "level": level,
-            "message": _message(text),
+            "message": _message(hide_path(text)),
             "locations": place,
         }
         for kind, text, place in entries
@@ -391,21 +491,27 @@ def _driver() -> dict[str, Any]:
     }
 
 
-def _invocation(checker: BaseChecker) -> dict[str, Any]:
+def _invocation(
+    checker: BaseChecker, hide_path: Callable[[str], str]
+) -> dict[str, Any]:
     """
     Describe the run of the tool (§3.20 "invocation object").
 
     Args:
         checker: The checker.
+        hide_path: Hides the directory of the SBOM file in a text.
 
     Returns:
         dict[str, Any]: The invocation. It is not successful if the SBOM was
             not parsed, and then has a notification for each distinct error.
+            If the user skipped validation, it disables that rule for the run
+            (§3.20.5 "ruleConfigurationOverrides property", §3.50.2 "enabled
+            property"); by default the rule is enabled.
     """
     errors: list[str] = []
     if not checker.doc:
         errors = checker.parsing_errors or ["The SBOM could not be read."]
-    return {
+    invocation: dict[str, Any] = {
         "executionSuccessful": bool(checker.doc),
         "toolExecutionNotifications": [
             {
@@ -413,9 +519,18 @@ def _invocation(checker: BaseChecker) -> dict[str, Any]:
                 "level": "error",
                 "message": _message(error),
             }
-            for error in dict.fromkeys(errors)
+            for error in dict.fromkeys(map(hide_path, errors))
         ],
     }
+    if not checker.validate:
+        index = list(_DOCUMENT_RULES).index(_VALIDATION_MESSAGE)
+        invocation["ruleConfigurationOverrides"] = [
+            {
+                "descriptor": {"id": _VALIDATION_MESSAGE, "index": index},
+                "configuration": {"enabled": False},
+            }
+        ]
+    return invocation
 
 
 def report_sarif(
@@ -440,6 +555,7 @@ def report_sarif(
         dict[str, Any]: The log, with JSON types only.
     """
     outcomes = rule_results or {}
+    hide_path = _path_hider(checker.file)
     driver = _driver()
     results: list[dict[str, Any]] = []
     properties: dict[str, Any] = {
@@ -451,15 +567,19 @@ def report_sarif(
     }
     run: dict[str, Any] = {
         "tool": {"driver": driver},
-        "invocations": [_invocation(checker)],
+        "invocations": [_invocation(checker, hide_path)],
         "columnKind": "unicodeCodePoints",
         "results": results,
         "properties": properties,
     }
     if checker.file:
         run["artifacts"] = [_artifact(checker, embed_sbom)]
+        # §3.14.14: an absolute URI may be omitted.
+        run["originalUriBaseIds"] = {
+            _SBOM_DIR: {"description": _message("The directory of the SBOM file.")}
+        }
     if checker.doc:
-        results += _document_results(checker)
+        results += _document_results(checker, hide_path)
     if spec is not None:
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
@@ -468,7 +588,7 @@ def report_sarif(
             checked = result.outcome != "out-of-scope"
             driver["rules"].append(_descriptor(spec, rule, checked))
             if checker.doc:
-                results += _rule_results(checker, spec, rule, result)
+                results += _rule_results(checker, spec, rule, result, hide_path)
         if spec.taxonomies.category:  # §3.14.8 "taxonomies property"
             run["taxonomies"] = [_taxonomy(spec)]
             driver["supportedTaxonomies"] = [_taxonomy_ref(spec)]

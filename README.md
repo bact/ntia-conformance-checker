@@ -198,8 +198,10 @@ sbomcheck sbom.json --output sarif --output-file report.sarif
 - `bsi` lists no requirement; use another format to see why an SBOM fails.
 - Every standard reports validation messages, links to missing elements, and
   components that are not connected to the SBOM root.
-- An SBOM that cannot be parsed has no results; `executionSuccessful` is
-  `false` and the errors are in `toolExecutionNotifications`.
+- An SBOM that cannot be parsed has no results: `executionSuccessful` is
+  `false`, the errors are in `toolExecutionNotifications`, and every rule that
+  would be checked is `missing` in `ruleOutcomes`. There is no log at all if
+  the SPDX version of the file cannot be detected or is not supported.
 - `sarif-sbom` also puts the contents of the SBOM file in the log.
 
 To analyze an SPDX 3 JSON file, run:

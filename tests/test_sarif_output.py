@@ -10,12 +10,17 @@ Clause numbers are those of SARIF 2.1.0 incorporating Errata 01.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
+from spdx_tools.spdx.validation.validation_message import (
+    ValidationContext,
+    ValidationMessage,
+)
 
 from ntia_conformance_checker import (
     BaseChecker,
@@ -83,7 +88,8 @@ def test_rules_and_results(standard: str, path: str) -> None:
         rule_id: result.outcome for rule_id, result in outcomes.items()
     }
     (taxonomy,) = run["taxonomies"]
-    taxa = {taxon["id"] for taxon in taxonomy["taxa"]}
+    taxa = {taxon["id"]: taxon["guid"] for taxon in taxonomy["taxa"]}
+    assert len(set(taxa.values())) == len(taxa)
     for rule in spec.emitted_rules():
         rule_id = spec.rule_id(rule)
         assert rules[rule_id]["defaultConfiguration"] == {
@@ -92,8 +98,15 @@ def test_rules_and_results(standard: str, path: str) -> None:
         }
         assert rules[rule_id]["helpUri"] == spec.rule_uri(rule)
         (relationship,) = rules[rule_id]["relationships"]
-        assert relationship["target"]["id"] in taxa
-        assert relationship["target"]["toolComponent"]["guid"] == taxonomy["guid"]
+        assert relationship["kinds"] == ["superset"]
+        # §3.52.2: a reference needs a GUID or an index.
+        assert relationship["target"] == {
+            "id": rule.spec_category,
+            "guid": taxa[rule.spec_category],
+            "toolComponent": {"name": taxonomy["name"], "guid": taxonomy["guid"]},
+        }
+        unchecked = "did not check it" in rules[rule_id]["fullDescription"]["text"]
+        assert unchecked == (outcomes[rule_id].outcome == "out-of-scope")
 
         kinds = [r["kind"] for r in run["results"] if r["ruleId"] == rule_id]
         expected: dict[str, list[str]] = {
@@ -120,6 +133,7 @@ def test_fail_result(path: str, rule_id: str, element: bool) -> None:
     (location,) = result["locations"]
     assert location["physicalLocation"]["artifactLocation"] == {
         "uri": Path(path).name,
+        "uriBaseId": "SBOMDIR",
         "index": 0,
     }
     if element:
@@ -188,16 +202,120 @@ def test_unparsable_file(tmp_path: Path, standard: str, sbom_spec: str) -> None:
     levels = {n["level"] for n in invocation["toolExecutionNotifications"]}
     assert levels == {"error"}
     assert not run["results"]
+    outcomes = run["properties"].get("ruleOutcomes", {})
+    assert ("missing" in outcomes.values()) == (standard != "bsi")
     assert run["artifacts"][0]["location"]["uri"] == "my%20sbom%231.json"
 
 
-def test_message_is_literal(tmp_path: Path) -> None:
+def test_taxon_guids_are_stable() -> None:
+    """The GUID of a taxon is the same in every run and version."""
+    (taxonomy,) = _run(_check(SPDX2, "ntia"))["taxonomies"]
+    assert taxonomy["taxa"][0]["guid"] == "ee45ac73-770a-5ef5-b988-f93e56b59a18"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[{0}](x:y)", r"\[{{0}}\](x:y)"),
+        (r"[click\](http://evil.example)", r"\[click\\\](http://evil.example)"),
+        (r"[click\\](x:y)", r"\[click\\\\\](x:y)"),
+        ("[[a]](1)", r"\[\[a\]\](1)"),
+        (r"C:\a [b] {c}", r"C:\a [b] {{c}}"),
+    ],
+)
+def test_message_is_literal(tmp_path: Path, name: str, expected: str) -> None:
     """Text from the SBOM makes no placeholder (§3.11.5) or link (§3.11.6)."""
     text = (DATA / NO_SUPPLIER2).read_text(encoding="utf-8")
     sbom = tmp_path / "sbom.json"
-    sbom.write_text(text.replace('"glibc"', '"[{0}](x:y)"'), encoding="utf-8")
+    sbom.write_text(text.replace('"glibc"', json.dumps(name)), encoding="utf-8")
     results = _run(SbomChecker(str(sbom), compliance="ntia"))["results"]
-    assert any("'[{{0}}\\](x:y)'" in r["message"]["text"] for r in results)
+    texts = [r["message"]["text"] for r in results]
+    assert any(f"'{expected}'" in text for text in texts)
+    # The syntax of §3.11.6, up to the link destination.
+    link = re.compile(r"\[([^\\\[\]]|\\[\\\[\]])*\]\(")
+    assert not any(link.search(text) for text in texts)
+
+
+@pytest.mark.parametrize("given", ["absolute", "relative", "symlink"])
+def test_path_is_hidden(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    """A parser error names the file without its directory, once."""
+    folder = tmp_path / "secret"
+    folder.mkdir()
+    sbom = folder / "sbom.txt"
+    sbom.write_text("{}", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    path = str(sbom)
+    if given == "relative":
+        path = "secret/sbom.txt"
+    elif given == "symlink":
+        path = str(tmp_path / "secret-link.txt")
+        Path(path).symlink_to(sbom)
+    checker = SbomChecker(path, compliance="ntia")
+    checker.parsing_errors.append(f"Cannot read {sbom.resolve()}: '{path}'")
+    checker.parsing_errors.append(checker.parsing_errors[0])
+    run = _run(checker)
+    name = Path(path).name
+    assert [
+        n["message"]["text"]
+        for n in run["invocations"][0]["toolExecutionNotifications"]
+    ] == [f"Unsupported SPDX file type: {name}", f"Cannot read {name}: '{name}'"]
+    assert run["originalUriBaseIds"].keys() == {"SBOMDIR"}
+    assert "uri" not in run["originalUriBaseIds"]["SBOMDIR"]
+    assert str(tmp_path) not in json.dumps(run)
+
+
+def test_relative_path_in_longer_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A path in the SBOM that only contains the given path is kept."""
+    monkeypatch.chdir(DATA)
+    checker = SbomChecker(SPDX2, compliance="ntia")
+    text = f"See other/{SPDX2} and {SPDX2}/part."
+    checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
+    assert text in {r["message"]["text"] for r in _run(checker)["results"]}
+
+
+@pytest.mark.parametrize(
+    ("path", "standard", "text", "level"),
+    [
+        (SPDX2, "bsi", "", "error"),
+        (NO_SUPPLIER2, "ntia", "Remark.", "error"),
+        (NO_SUPPLIER2, "ntia", "Advisory: remark.", "note"),
+        (SPDX2, "ntia", "Remark.", "warning"),
+        (SPDX2, "ntia", "Advisory: remark.", "note"),
+    ],
+)
+def test_conformance_message_level(
+    path: str, standard: str, text: str, level: str
+) -> None:
+    """The level tells advisories from possible reasons to fail (§3.27.10)."""
+    checker = _check(path, standard)
+    if text:
+        message = ValidationMessage(text, ValidationContext())
+        checker.conformance_messages.append(message)
+    (result,) = (
+        r for r in _run(checker)["results"] if r["ruleId"] == "spdx.conformance-message"
+    )
+    assert result["level"] == level
+
+
+@pytest.mark.parametrize("path", [SPDX2, SPDX3])
+@pytest.mark.parametrize("standard", ["ntia", "fsct3", "bsi"])
+def test_skipped_validation(path: str, standard: str) -> None:
+    """The run disables the validation rule only if it is skipped (§3.20.5)."""
+    sbom_spec = "spdx3" if path == SPDX3 else "spdx2"
+    for validate in (True, False):
+        checker = SbomChecker(
+            str(DATA / path), validate, compliance=standard, sbom_spec=sbom_spec
+        )
+        run = _run(checker)
+        overrides = run["invocations"][0].get("ruleConfigurationOverrides", [])
+        assert len(overrides) == (0 if validate else 1)
+        for override in overrides:
+            assert override["configuration"] == {"enabled": False}
+            rule = run["tool"]["driver"]["rules"][override["descriptor"]["index"]]
+            assert rule["id"] == "spdx.validation-message"
+            assert override["descriptor"]["id"] == rule["id"]
 
 
 @pytest.mark.parametrize("data", [b'{"a": "\r\n"}', b"\xff\x00"])

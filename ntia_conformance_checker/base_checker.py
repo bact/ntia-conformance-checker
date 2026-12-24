@@ -101,6 +101,7 @@ class BaseChecker(ABC):
     # file_format: str = ""  # json, rdf-xml, tag-value, yaml, xml
 
     file: str = ""
+    validate: bool = True  # Validate the file against its SPDX specification?
 
     # For SPDX 3, we have to use SHACLObjectSet instead of SpdxDocument,
     # because we need access to relationships and other elements that are not
@@ -202,6 +203,7 @@ class BaseChecker(ABC):
         # self.file_format = ""
 
         self.file = file
+        self.validate = validate
 
         # Make sure the logs are instance variables and not class variables
         # to avoid shared state between instances.
