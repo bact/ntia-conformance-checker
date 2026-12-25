@@ -295,6 +295,14 @@ tool has no check for the rule yet). A rule without a check is `not-checked`
 on any SBOM. A checked rule is `missing` if the SBOM cannot be parsed or has
 no component to check.
 
+If a rule has sub-rules, its entry has `aggregation`, and the entry of each
+sub-rule has the id of the rule in `parent`:
+
+- `any-of` or `all-of`: the outcome of the rule comes from its sub-rules. Only
+  the rule counts for the verdict, so a sub-rule can be `missing` in a
+  conformant SBOM.
+- `self-only`: the rule and its sub-rules each count on their own.
+
 To generate a [SARIF 2.1.0][sarif] log, run:
 
 ```bash

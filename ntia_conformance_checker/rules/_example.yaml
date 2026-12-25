@@ -83,6 +83,38 @@ rules:
         params: { properties: [createdBy] }
     json_key: authorProvided
 
+  # A roll-up: passes if any sub-rule passes, or every one with all-of.
+  # It has no probe. With self-only a rule keeps its own probe and its sub-rules
+  # count separately. See README.md.
+  - number: 3                    # SBOM-DEMO-DF-003
+    slug: demo-component-origin-missing
+    spec_category: data-fields
+    element_description: component origin
+    competency_question: All component origins provided?
+    aggregation: any-of          # any-of|all-of|self-only; omit without sub-rules
+  - number: 3                    # category and number of the parent
+    sub: 1                       # 1..99; SBOM-DEMO-DF-003.1
+    parent: demo-component-origin-missing   # slug of the parent
+    slug: demo-component-supplier-missing
+    spec_category: data-fields
+    element_id: supplier
+    element_description: component supplier
+    competency_question: All component suppliers provided?
+    probe:
+      name: require_component_attribute
+      params: { attribute: supplier }
+  - number: 3
+    sub: 2
+    parent: demo-component-origin-missing
+    slug: demo-component-identifier-missing
+    spec_category: data-fields
+    element_id: unique_identifier
+    element_description: component identifier
+    competency_question: All component identifiers provided?
+    probe:
+      name: require_component_attribute
+      params: { attribute: unique_identifier }
+
   # Rules about one kind of SPDX 3 component: set sbom_specs: [spdx3] above,
   # and remove the spdx3 override of demo-author-missing, as an override needs
   # another specification next to its own. See README.md for these probes.

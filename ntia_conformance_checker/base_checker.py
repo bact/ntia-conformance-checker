@@ -288,7 +288,10 @@ class BaseChecker(ABC):
             self._read_component_lists()
             self.all_components_without_info = self._get_all_components_without_info()
 
+        # Rows of the requirement table: (label, whether it passes).
         self.table_elements: list[tuple[str, bool]] = []
+        # Indexes in table_elements of the sub-rules that a roll-up reports for.
+        self.sub_rule_rows: set[int] = set()
 
     def _init_graph_results(self) -> None:
         """Initialize the results of the graph connectivity analysis."""
@@ -755,6 +758,7 @@ class BaseChecker(ABC):
             floating_component_ids=getattr(self, "floating_component_ids", set()),
             components_evaluated=self.components_evaluated,
             maturity=self._maturity_label(),
+            sub_rule_rows=self.sub_rule_rows,
         )
 
         print(report_text(report_context, verbose))
@@ -786,6 +790,7 @@ class BaseChecker(ABC):
             floating_component_ids=getattr(self, "floating_component_ids", set()),
             components_evaluated=self.components_evaluated,
             maturity=self._maturity_label(),
+            sub_rule_rows=self.sub_rule_rows,
         )
 
         return report_html(report_context, verbose=True)

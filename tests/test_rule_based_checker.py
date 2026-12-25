@@ -22,6 +22,7 @@ from ntia_conformance_checker import (
 from ntia_conformance_checker.model import COMPONENT_ELEMENT_IDS, Finding
 from ntia_conformance_checker.probes._registry import _PROBES
 from ntia_conformance_checker.spec import (
+    Aggregation,
     ProbeRef,
     Provision,
     Spec,
@@ -122,13 +123,13 @@ def test_rule_result(
             Finding(component_id=spdx_id, component_name=name)
             for name, spdx_id in missing
         ]
+        required, advisory = (
+            checker.all_components_without_info,
+            checker.components_without_advisory_info,
+        )
         listed = [("supplier", missing)] if not passes else []
-        assert checker.all_components_without_info == (
-            listed if provision == "requirement" else []
-        )
-        assert checker.components_without_advisory_info == (
-            listed if provision == "recommendation" else []
-        )
+        assert required == (listed if provision == "requirement" else [])
+        assert advisory == (listed if provision == "recommendation" else [])
     else:
         assert findings["SBOM-DEMO-C-001"] == (
             [] if passes else [Finding(component_id="document")]
@@ -288,6 +289,14 @@ NO_CATEGORY = SpecRule(number=1, slug="demo-a", spec_category="x")
         (
             _spec(_rule("supplier"), _rule("name")),
             "'demo': duplicate rule ids: SBOM-DEMO-C-001",
+        ),
+        (
+            _spec(replace(_rule("name"), aggregation="any-of")),
+            "'demo', rule SBOM-DEMO-C-001: a rule with an aggregation needs a",
+        ),
+        (
+            _spec(replace(_rule("name"), parent="demo-missing", sub=1)),
+            "'demo', rule SBOM-DEMO-C-001.1: parent 'demo-missing' must be",
         ),
     ],
 )
@@ -479,6 +488,168 @@ def test_rule_outcomes(  # pylint: disable=too-many-arguments,too-many-positiona
             ],
         }
         for rule_id, r in results.items()
+    ]
+
+
+def _composite(
+    aggregation: Aggregation,
+    *probes: ProbeRef | None,
+    own_probe: ProbeRef | None = None,
+    provision: Provision = "requirement",
+) -> Spec:
+    """A rule with one sub-rule for each probe; a sub-rule without is inactive."""
+    rule = SpecRule(
+        number=1,
+        slug="demo-a",
+        spec_category="c",
+        element_description="a or b",
+        aggregation=aggregation,
+        provision=provision,
+        probe=own_probe,
+        status="active" if own_probe or any(probes) else "catalogue-only",
+    )
+    subs = [
+        SpecRule(
+            number=1,
+            sub=i,
+            parent="demo-a",
+            slug=f"demo-a{i}",
+            spec_category="c",
+            probe=probe,
+            status="active" if probe else "catalogue-only",
+        )
+        for i, probe in enumerate(probes, 1)
+    ]
+    return replace(_spec(rule, *subs), sbom_specs=("spdx3",))
+
+
+def test_marker_is_on_the_row_of_the_recommendation() -> None:
+    """Rows that are left out or belong to a roll-up do not move the marker."""
+    roll_up, sub = _composite("any-of", SUPPLIER).rules
+    rules = (
+        SpecRule(number=2, slug="demo-k", spec_category="c", probe=AI_MODEL),
+        _rule("supplier", "recommendation", number=3),
+        roll_up,
+        replace(sub, provision="recommendation"),
+    )
+    checker = _check(NO_SUPPLIER, replace(_spec(*rules), sbom_specs=("spdx3",)))
+    assert [passes for _, passes in checker.table_elements] == [False] * 3
+    assert checker.sub_rule_rows == {2}
+    assert checker._advisory_rows == {0}  # pylint: disable=protected-access
+
+
+def _demo_probe(_checker: object, *, ids: tuple[str, ...]) -> list[Finding]:
+    """Find each of ``ids``."""
+    return [Finding(component_id=i) for i in ids]
+
+
+def _finds(*ids: str) -> ProbeRef:
+    """A probe with a finding for each of ``ids``."""
+    return ProbeRef(name="demo", params={"ids": ids})
+
+
+# On an SBOM without AI models
+AI_MODEL = ProbeRef(
+    name="require_property",
+    params={"kind": "ai_model", "properties": ["ai_typeOfModel"]},
+)
+OK, X, Y, XY, DOC = (_finds(*ids) for ids in ((), "x", "y", "yx", ["document"]))
+
+
+@pytest.mark.parametrize(
+    ("probes", "any_of", "all_of"),
+    [
+        ((OK, OK), [], []),
+        ((X, OK), [], ["x"]),
+        ((X, X), ["x"], ["x"]),
+        ((X, Y), [], ["x", "y"]),
+        ((XY, X), ["x"], ["y", "x"]),
+        ((X, None), ["x"], ["x"]),
+        ((OK, None), [], []),
+        ((DOC, OK), [], ["document"]),
+        ((DOC, DOC), ["document"], ["document"]),
+        ((DOC, X), ["x"], ["document", "x"]),
+        ((AI_MODEL, AI_MODEL), "not-applicable", "not-applicable"),
+        ((AI_MODEL, None), "not-applicable", "not-applicable"),
+        ((None, None), "not-checked", "not-checked"),
+    ],
+)
+def test_roll_up_outcome(
+    monkeypatch: pytest.MonkeyPatch,
+    probes: tuple[ProbeRef | None, ...],
+    any_of: list[str] | str,
+    all_of: list[str] | str,
+) -> None:
+    """A roll-up combines its checked sub-rules component by component."""
+    monkeypatch.setitem(
+        _PROBES,
+        "demo",
+        _demo_probe,
+    )
+    aggregations: tuple[Aggregation, Aggregation] = ("any-of", "all-of")
+    for aggregation, expected in zip(aggregations, (any_of, all_of)):
+        checker = _check(SPDX3, _composite(aggregation, *probes))
+        result = checker.rule_results()["SBOM-DEMO-C-001"]
+        if isinstance(expected, str):
+            assert (result.outcome, result.findings) == (expected, ())
+        else:
+            assert result.outcome == ("missing" if expected else "present")
+            assert [f.component_id for f in result.findings] == expected
+
+
+SUPPLIER = _rule("supplier").probe
+NAME = _rule("name").probe
+AUTHOR = _rule("author").probe
+
+
+@pytest.mark.parametrize(
+    ("path", "spec", "rows", "compliant"),
+    [
+        (NO_SUPPLIER, _composite("any-of", SUPPLIER, NAME), [True, False, True], True),
+        (NO_SUPPLIER, _composite("any-of", SUPPLIER, None), [False, False], False),
+        (
+            NO_SUPPLIER,
+            _composite("any-of", SUPPLIER, None, provision="recommendation"),
+            [False, False],
+            True,
+        ),
+        (
+            NO_SUPPLIER,
+            _composite("all-of", SUPPLIER, NAME),
+            [False, False, True],
+            False,
+        ),
+        (
+            NO_SUPPLIER,
+            _composite("self-only", SUPPLIER, own_probe=NAME),
+            [True, False],
+            False,
+        ),
+        (SPDX3, _composite("any-of", AI_MODEL, None), [], False),
+        (SPDX3, _composite("any-of", AI_MODEL, AUTHOR), [True, True], True),
+        (SPDX2, _composite("any-of", SUPPLIER, NAME), [], False),
+    ],
+)
+def test_sub_rule_reports(
+    path: str, spec: Spec, rows: list[bool], compliant: bool
+) -> None:
+    """Sub-rules are listed, but only a roll-up counts for the verdict. The
+    JSON report says which rules count."""
+    checker = _check(path, spec)
+    assert checker.compliant is compliant
+    assert [passes for _, passes in checker.table_elements] == rows
+    sub_rows = set(range(1, len(rows))) if spec.rules[0].is_roll_up else set()
+    assert checker.sub_rule_rows == sub_rows
+    assert list(checker.rule_results()) == [spec.rule_id(r) for r in spec.rules]
+    assert [
+        {k: v for k, v in result.items() if k not in ("outcome", "findings")}
+        for result in checker.output_json()["ruleResults"]
+    ] == [
+        {"id": "SBOM-DEMO-C-001", "aggregation": spec.rules[0].aggregation},
+        *(
+            {"id": f"SBOM-DEMO-C-001.{i}", "parent": "SBOM-DEMO-C-001"}
+            for i in range(1, len(spec.rules))
+        ),
     ]
 
 

@@ -5,7 +5,9 @@
 
 """Probe that combines other probes, any of which is enough.
 
-It lets a rule accept evidence that no single probe reads.
+It lets a rule accept evidence that no single probe reads, such as a property
+or a relationship.  To report each alternative as a rule of its own, use an
+``any-of`` roll-up instead; see :data:`~ntia_conformance_checker.spec.Aggregation`.
 """
 
 from __future__ import annotations

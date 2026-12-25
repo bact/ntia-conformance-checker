@@ -182,6 +182,11 @@ probe:
 - A kind that the SBOM has no component of does not pass the rule; the other
   kinds are still evaluated. If it has none of any of the kinds, the rule is
   `not-applicable` or `missing`, see [Kinds](#kinds).
+- Such a rule cannot be a sub-rule of a [roll-up](#sub-rules), which combines
+  components of one kind.
+
+Use an `any-of` rule with [sub-rules](#sub-rules) instead if each alternative needs
+its own outcome.
 
 What counts as a value:
 
@@ -334,3 +339,33 @@ Only components reachable from the SBOM root are checked. If there is none of
 the kind, the rule is `not-applicable`, or `missing` if the kind is `system` or
 the SBOM has an unreachable one. An element that a component is related to, by
 `via` or a `target`, counts as evidence whether or not it is reachable itself.
+
+## Sub-rules
+
+A rule with an `aggregation` has sub-rules. A sub-rule names it by slug in
+`parent`, has the same category and number, and adds its own number `sub`
+(1 to 99) to the rule id, such as `BOM-G7AI2026-MDL-006.1`. A sub-rule cannot
+have sub-rules.
+
+| `aggregation` | A component, or the document, passes the rule when |
+| --- | --- |
+| `any-of` | it passes at least one of the sub-rules |
+| `all-of` | it passes every sub-rule |
+| `self-only` | it passes the rule's own `probe`; the sub-rules are separate rules that count on their own |
+
+An `any-of` or `all-of` rule is a roll-up:
+
+- It has no `probe`. If it is active, at least one sub-rule must be; if it is
+  not, no sub-rule may be.
+- Its active sub-rules have its maturity level.
+- Its active sub-rules are about one component kind at most, as they are
+  combined component by component. A `require_component_attribute` rule is about
+  the kind `component` if it has no `kind`. Rules about the document fit any
+  kind, as what they find counts for every component.
+- Only the roll-up affects the verdict. The provision of a sub-rule does not.
+- Sub-rules that are `not-applicable`, `out-of-scope` or `not-checked` do not
+  count. If none counts, the roll-up takes the first of these that a sub-rule
+  has.
+- Tables and JSON reports show each sub-rule with its own outcome; in tables its
+  label starts with `-`. Lists of missing information and SARIF results are
+  about the roll-up only.

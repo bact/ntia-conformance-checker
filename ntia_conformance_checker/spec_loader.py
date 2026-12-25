@@ -62,6 +62,7 @@ from .constants import SUPPORTED_SBOM_SPECS
 from .model import ELEMENT_IDS
 from .spec import (
     DEFAULT_MATURITY_LEVELS,
+    Aggregation,
     ProbeRef,
     Provision,
     Spec,
@@ -87,13 +88,14 @@ _TAXONOMIES_ALLOWED = {f.name for f in fields(SpecTaxonomies)}
 _RULE_ALLOWED = {f.name for f in fields(SpecRule)} - {"probe"}
 _PROBE_ALLOWED = {f.name for f in fields(ProbeRef)} - {"overrides"}
 
-# Status and Provision are type-hint-only Literals; the dataclass does no
-# runtime checking and the loader builds rules via **kwargs, so they must be
-# validated here.  Derive the allowed sets from the Literals so this stays a
-# single source of truth.  (maturity is spec-defined, validated against the
-# spec's own maturity_levels rather than a fixed Literal.)
+# Status, Provision and Aggregation are type-hint-only Literals; the dataclass
+# does no runtime checking and the loader builds rules via **kwargs, so they
+# must be validated here.  Derive the allowed sets from the Literals so this
+# stays a single source of truth.  (maturity is spec-defined, validated against
+# the spec's own maturity_levels rather than a fixed Literal.)
 _STATUS_VALUES: frozenset[str] = frozenset(get_args(Status))
 _PROVISION_VALUES: frozenset[str] = frozenset(get_args(Provision))
+_AGGREGATION_VALUES: frozenset[str] = frozenset(get_args(Aggregation))
 
 # Without a rule_prefix, spec_id is uppercased into rule ids, so it must be a
 # hyphen-free, uppercase-safe token (start with a letter, then letters/digits).
@@ -175,6 +177,10 @@ def load_spec(path: str | Path) -> Spec:
         maturity_levels=maturity_levels,
         rules=rules,
     )
+    try:
+        spec.check_sub_rules()
+    except ValueError as exc:
+        raise SpecLoadError(f"{yaml_path}: {exc}") from exc
     _check_probes(spec, yaml_path)
     return spec
 
@@ -411,6 +417,7 @@ def _build_rule(
         )
     _reject_bad_enum(data, "provision", _PROVISION_VALUES, path)
     _reject_bad_enum(data, "status", _STATUS_VALUES, path)
+    _reject_bad_enum(data, "aggregation", _AGGREGATION_VALUES, path)
     if data.get("element_id", "") not in ELEMENT_IDS | {""}:
         raise SpecLoadError(
             f"{path}: rule element_id must be one of {sorted(ELEMENT_IDS)!r}; "
@@ -431,13 +438,15 @@ def _build_rule_probe(
     probe_raw: Any, data: dict[str, Any], path: Path
 ) -> ProbeRef | None:
     """Build a rule's probe and check it fits the rule: an active rule needs one
-    (else it passes vacuously), a non-active rule must not have one."""
+    (else it passes vacuously) unless it is a roll-up, a non-active rule must not
+    have one."""
     where = f"{path}: rule {data['slug']!r}"
     probe = None
     if probe_raw is not None:
         probe = _build_overridable_probe(probe_raw, data.get("element_id", ""), where)
     active = data.get("status", "active") == "active"
-    if active and probe is None:
+    roll_up = data.get("aggregation") in ("any-of", "all-of")
+    if active and probe is None and not roll_up:
         raise SpecLoadError(
             f"{path}: active rule {data['slug']!r} has no probe, so it would "
             f"pass vacuously; add a probe or set status to catalogue-only/tbd"
@@ -620,8 +629,8 @@ def _check_probes(spec: Spec, path: Path) -> None:
 def _validate_rules(spec_id: str, rules: tuple[SpecRule, ...], path: Path) -> None:
     """Check slug shape and uniqueness of rule ids, slugs and JSON keys.
 
-    Categories are validated first, so ``(spec_category, number)`` identifies
-    the rendered rule id one-to-one.
+    Categories are validated first, so ``(spec_category, number, sub)``
+    identifies the rendered rule id one-to-one.
     """
     for rule in rules:
         if not _KEBAB_RE.fullmatch(rule.slug) or not rule.slug.startswith(
@@ -633,7 +642,7 @@ def _validate_rules(spec_id: str, rules: tuple[SpecRule, ...], path: Path) -> No
             )
     keys: dict[str, list[Any]] = {
         "slug": [r.slug for r in rules],
-        "number in its category": [(r.spec_category, r.number) for r in rules],
+        "number in its category": [(r.spec_category, r.number, r.sub) for r in rules],
         "json_key": [(r.json_group, r.json_key) for r in rules if r.json_key],
     }
     for what, values in keys.items():

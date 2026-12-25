@@ -67,6 +67,13 @@ and this project adheres to [Semantic Versioning][semver].
     `BaseChecker.components_without_declared_licenses`
   - `kind: system` in `require_component_attribute`: only the primary components,
     on SPDX 2 too
+- Sub-rules in rule files (`parent`, `sub`), with ids like
+  `BOM-G7AI2026-MDL-006.1`. `aggregation` tells how a rule relates to them: a
+  roll-up (`any-of` or `all-of`) gets its result from its sub-rules, which then
+  do not affect the verdict themselves; a `self-only` rule keeps its own probe.
+  JSON `ruleResults` give the `parent` of a sub-rule and the `aggregation` of
+  its rule, tables mark the sub-rules of a roll-up with `-` (their row
+  indexes are in `sub_rule_rows`), and SARIF relates the rules
 
 ### Changed
 

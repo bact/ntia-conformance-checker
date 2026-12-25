@@ -226,6 +226,9 @@ rules:
     probe: { name: require_document_attribute, params: { attribute: author } }
 """
 
+# For rules with a probe that reads SPDX 3 only
+_FOR_SPDX3 = ("id: demo", "id: demo\n  sbom_specs: [spdx3]", 1)
+
 
 def _write(tmp_path: Path, text: str) -> Path:
     p = tmp_path / "demo.yaml"
@@ -268,7 +271,25 @@ def _with(extra: str) -> str:  # _GOOD with extra keys on its rule
     return _GOOD.replace("slug: demo-a", f"slug: demo-a\n    {extra}")
 
 
+def _roll_up(subs: str) -> str:  # _GOOD with its rule turned into a roll-up
+    return _with("aggregation: any-of").replace(f"    {_PROBE}\n", "") + subs
+
+
+_PARENT = ", parent: demo-a"
+_SUB = _rule(1, "demo-b", f"{_PARENT}, sub: 1")
+_INACTIVE_SUB = _SUB.replace(f"{_PROBE}, ", "status: catalogue-only, ")
+_DATASET_PROBE = (
+    "probe: { name: require_property, params: { kind: dataset, "
+    "properties: [dataset_datasetSize] } }"
+)
+_NAME_PROBE = _PROBE.replace("document", "component").replace("author", "name")
 _TWO_LEVELS = "maturity_levels:\n  - {level: 0, id: a}\n  - {level: 1, id: b}\n"
+_TWO_KINDS_PROBE = (
+    "probe: { name: require_any, params: { probes: ["
+    "{ name: require_property, params: { kind: dataset, properties: [name] } }, "
+    "{ name: require_property, params: { kind: ai_model, properties: [name] } }] } }"
+)
+
 _REJECTED = {
     # enums / references
     "unknown sbom_specs": _GOOD.replace("id: demo", "id: demo\n  sbom_specs: [spdx4]"),
@@ -369,6 +390,155 @@ _REJECTED = {
 def test_loader_rejects_bad_values(tmp_path: Path, text: str) -> None:
     with pytest.raises(SpecLoadError):  # never a raw TypeError/ValueError
         load_spec(_write(tmp_path, text))
+
+
+# case: (rule file, part of the message)
+_BAD_SUB_RULES = {
+    "unknown aggregation": (_roll_up(_SUB).replace("any-of", "one-of"), "one of"),
+    "no sub": (_roll_up(_SUB + _rule(2, "demo-c", _PARENT)), "both a parent and"),
+    "no parent": (_roll_up(_SUB + _rule(1, "demo-c", ", sub: 2")), "both a parent and"),
+    "sub over 99": (_roll_up(_SUB.replace("sub: 1", "sub: 100")), "sub 100"),
+    "same sub": (_roll_up(_SUB + _SUB.replace("demo-b", "demo-c")), "duplicate"),
+    "unknown parent": (_roll_up(_SUB.replace(_PARENT, ", parent: x")), "'x' must be"),
+    "parent without aggregation": (_GOOD + _SUB, "'demo-a' must be"),
+    "sub-rule of a sub-rule": (
+        _roll_up(
+            _SUB.replace("sub: 1", "sub: 1, aggregation: self-only")
+            + _rule(1, "demo-c", ", parent: demo-b, sub: 2")
+        ),
+        "'demo-b' must be",
+    ),
+    "another number": (_roll_up(_SUB.replace("number: 1", "number: 2")), "number of"),
+    "no sub-rules": (_roll_up(""), "needs a sub-rule"),
+    "self-only without probe": (
+        _roll_up(_SUB).replace("any-of", "self-only"),
+        "has no probe",
+    ),
+    "roll-up with probe": (_with("aggregation: any-of") + _SUB, "must not have a"),
+    "no active sub-rule": (_roll_up(_INACTIVE_SUB), "must be active if"),
+    "inactive roll-up": (
+        _roll_up(_SUB).replace("any-of", "any-of\n    status: catalogue-only"),
+        "must be active if",
+    ),
+    "another maturity": (
+        _roll_up(_SUB.replace("sub: 1", "sub: 1, maturity: 1")).replace(
+            "categories:", _TWO_LEVELS + "categories:"
+        ),
+        "must have the maturity",
+    ),
+    "two kinds": (
+        _roll_up(
+            _SUB.replace(_PROBE, _NAME_PROBE)
+            + _SUB.replace("demo-b", "demo-c")
+            .replace("sub: 1", "sub: 2")
+            .replace(_PROBE, _DATASET_PROBE)
+        ),
+        r"one component kind; got \['component', 'dataset'\]",
+    ),
+    "sub-rule about two kinds": (
+        _roll_up(_SUB.replace(_PROBE, _TWO_KINDS_PROBE)),
+        r"one component kind; got \['ai_model', 'dataset'\]",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"), _BAD_SUB_RULES.values(), ids=_BAD_SUB_RULES.keys()
+)
+def test_loader_rejects_bad_sub_rules(tmp_path: Path, text: str, message: str) -> None:
+    with pytest.raises(SpecLoadError, match=message):
+        load_spec(_write(tmp_path, text))
+
+
+@pytest.mark.parametrize(
+    ("text", "roll_up"),
+    [
+        (_roll_up(_SUB), True),
+        (_roll_up(_SUB).replace("any-of", "all-of"), True),
+        (_with("aggregation: self-only") + _SUB, False),
+        (_with("aggregation: self-only") + _INACTIVE_SUB, False),
+        (
+            _roll_up(_INACTIVE_SUB).replace(
+                "any-of", "any-of\n    status: catalogue-only"
+            ),
+            True,
+        ),
+    ],
+)
+def test_sub_rules(tmp_path: Path, text: str, roll_up: bool) -> None:
+    spec = load_spec(_write(tmp_path, text))
+    parent, sub = spec.rules
+    assert [spec.rule_id(r) for r in spec.rules] == [
+        "SBOM-DEMO-C-001",
+        "SBOM-DEMO-C-001.1",
+    ]
+    assert (spec.parent_rule(sub), spec.parent_rule(parent)) == (parent, None)
+    assert (spec.sub_rules(parent), spec.sub_rules(sub)) == ((sub,), ())
+    assert (spec.is_rolled_up(sub), spec.is_rolled_up(parent)) == (roll_up, False)
+    assert (sub in spec.blocking_rules()) == (sub.status == "active" and not roll_up)
+
+
+@pytest.mark.parametrize(
+    ("probes", "kinds"),
+    [
+        ([_PROBE, _PROBE], ()),
+        (
+            [_NAME_PROBE, _DATASET_PROBE.replace("dataset,", "component,")],
+            ("component",),
+        ),
+        ([_NAME_PROBE, _PROBE], ("component",)),
+        ([_PROBE, _DATASET_PROBE], ("dataset",)),
+    ],
+)
+def test_component_kinds(
+    tmp_path: Path, probes: list[str], kinds: tuple[str, ...]
+) -> None:
+    """Sub-rules about the document fit those about one kind of component."""
+    subs = [
+        _rule(1, f"demo-{i}", f"{_PARENT}, sub: {i}").replace(_PROBE, probe)
+        for i, probe in enumerate(probes, 1)
+    ]
+    text = _roll_up("".join(subs)).replace("dataset_datasetSize", "name")
+    text = text.replace(*_FOR_SPDX3)
+    spec = load_spec(_write(tmp_path, text))
+    assert spec.component_kinds(spec.rules[0]) == kinds
+
+
+def test_component_kinds_of_active_sub_rules(tmp_path: Path) -> None:
+    """A sub-rule that is not active may be about another kind."""
+    subs = _SUB.replace(_PROBE, _NAME_PROBE) + _rule(1, "demo-c", f"{_PARENT}, sub: 2")
+    parent, active, inactive = load_spec(_write(tmp_path, _roll_up(subs))).rules
+    dataset = ProbeRef(name="require_property", params={"kind": "dataset"})
+    inactive = dataclasses.replace(inactive, status="catalogue-only", probe=dataset)
+    spec = dataclasses.replace(_demo_spec(), rules=(parent, active, inactive))
+    spec.check_sub_rules()
+    assert spec.component_kinds(parent) == ("component",)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ([{"aggregation": "one-of"}, {}], "C-001: aggregation must be one of"),
+        ([{}, {"aggregation": "one-of"}], r"C-001\.1: aggregation must be one of"),
+        ([{}, {"sub": True}], r"C-001\.True: a sub-rule needs both"),
+        ([{}, {"sub": "1"}], r"C-001\.1: a sub-rule needs both .* sub '1'"),
+        ([{}, {"sub": 100}], r"C-001\.100: a sub-rule needs both"),
+        ([{"sub": False}, {}], "C-001: a sub-rule needs both"),
+    ],
+)
+def test_sub_rules_of_a_spec_not_loaded_from_a_file(
+    tmp_path: Path, changes: list[dict[str, Any]], message: str
+) -> None:
+    """The values that the loader rejects are errors in a spec built in code."""
+    spec = load_spec(_write(tmp_path, _roll_up(_SUB)))
+    rules = tuple(dataclasses.replace(r, **c) for r, c in zip(spec.rules, changes))
+    with pytest.raises(ValueError, match=message):
+        dataclasses.replace(spec, rules=rules).check_sub_rules()
+
+
+def test_example_rule_file_loads() -> None:
+    spec = load_spec(_RULES_DIR / "_example.yaml")
+    assert spec.rule_id(spec.rules[-1]) == "SBOM-DEMO-DF-003.2"
 
 
 def test_loader_accepts_probeless_tbd_and_catalogue_rules(tmp_path: Path) -> None:
@@ -480,7 +650,9 @@ def test_rule_ids_unique_per_spec(spec_id: str) -> None:
 def test_active_rules_have_a_probe(spec_id: str) -> None:
     spec = get_spec(spec_id)
     missing = [
-        spec.rule_id(r) for r in spec.rules if r.status == "active" and r.probe is None
+        spec.rule_id(r)
+        for r in spec.rules
+        if r.status == "active" and r.probe is None and not r.is_roll_up
     ]
     assert not missing, f"{spec_id!r} has active rules with no probe: {missing}"
 

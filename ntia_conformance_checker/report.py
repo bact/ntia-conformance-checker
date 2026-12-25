@@ -46,11 +46,19 @@ class ReportContext:
     floating_component_ids: set[str] | None = None
     components_evaluated: bool = True
     maturity: str = ""  # Maturity level to state; empty to state none
+    sub_rule_rows: set[int] | None = None  # Indexes in requirement_results
 
 
 # Labels of the lists of components without some information
 MISSING_REQUIRED = "Missing required information in these components:"
 MISSING_ADVISORY = "Missing recommended information in these components:"
+
+# Start of the label of a sub-rule that a roll-up reports for, and what it means
+_SUB_ROW = "  - "
+_SUB_ROW_NOTE = (
+    'Rows that start with "-" do not count on their own, only through the row '
+    "that they are listed under."
+)
 
 _NOT_EVALUATED = (
     "No components are reachable from the SBOM root element; "
@@ -272,14 +280,16 @@ def _iter_requirements(rc: ReportContext) -> Iterator[tuple[str, str]]:
     """
     Yield the label and the status of each row of the requirement table.
 
-    The status of a failed recommendation says that it is not required, so that
-    it does not read as a reason for non-conformance.
+    The row of a sub-rule is marked. The status of a failed recommendation says
+    that it is not required, so that it does not read as a reason for
+    non-conformance.
     """
+    marked = rc.sub_rule_rows or set()
     for row, (label, passes) in enumerate(rc.requirement_results or []):
         status = str(passes)
         if not passes and row in rc.advisory_rows:
             status += " (recommended, not required)"
-        yield label, status
+        yield f"{_SUB_ROW if row in marked else ''}{label}", status
 
 
 def _requirements_text(rc: ReportContext) -> list[str]:
@@ -291,6 +301,8 @@ def _requirements_text(rc: ReportContext) -> list[str]:
         for label, value in _iter_requirements(rc):
             lines.append(f"{label:<46} | {value}")
         lines.append("")
+        if rc.sub_rule_rows:
+            lines.append(_SUB_ROW_NOTE + "\n")
     if not rc.components_evaluated:
         lines.append(_NOT_EVALUATED + "\n")
     return lines
@@ -314,6 +326,8 @@ def _requirements_html(rc: ReportContext) -> list[str]:
             )
         lines.append("</tbody>")
         lines.append("</table>")
+        if rc.sub_rule_rows:
+            lines.append(f"<p class='conformance-res-note'>{_esc(_SUB_ROW_NOTE)}</p>")
 
     if not rc.components_evaluated:
         lines.append(f"<p class='conformance-res-note'>{_NOT_EVALUATED}</p>")

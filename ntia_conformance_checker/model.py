@@ -69,6 +69,9 @@ Outcome = Literal["present", "missing", "not-applicable", "out-of-scope", "not-c
 * ``not-checked`` -- the checker has no check for the rule
   (:attr:`SpecRule.status` is not ``active``), whatever the maturity level
   and the SBOM's specification.
+
+The outcome of a roll-up comes from its sub-rules; see
+:data:`~.spec.Aggregation`.
 """
 
 

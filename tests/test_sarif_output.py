@@ -16,7 +16,7 @@ import shutil
 import sys
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
 import pytest
@@ -33,6 +33,9 @@ from ntia_conformance_checker import (
 )
 from ntia_conformance_checker.cli_utils import print_output
 from ntia_conformance_checker.registry import get_spec
+
+if TYPE_CHECKING:
+    from ntia_conformance_checker.spec import Aggregation, Spec
 
 DATA = Path(__file__).parent / "data"
 SPDX2 = "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
@@ -181,6 +184,66 @@ def test_other_outcomes(changes: dict[str, Any], kind: str, level: str) -> None:
     run = _run(RuleBasedChecker(str(DATA / NO_SUPPLIER2), compliance=spec))
     results = [r for r in run["results"] if r["ruleId"] == SUPPLIER_RULE]
     assert {(r["kind"], r["level"]) for r in results} == {(kind, level)}
+
+
+def _spec_with_sub_rules(aggregation: Aggregation) -> Spec:
+    """The supplier rule of NTIA, with an active and an inactive sub-rule."""
+    ntia = get_spec("ntia")
+    base = ntia.rules[0]
+    probe = None if aggregation != "self-only" else base.probe
+    return replace(
+        ntia,
+        rules=(
+            replace(base, aggregation=aggregation, probe=probe),
+            replace(base, slug="a", parent=base.slug, sub=1),
+            replace(
+                base,
+                slug="b",
+                parent=base.slug,
+                sub=2,
+                probe=None,
+                status="catalogue-only",
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("aggregation", "to_sub", "to_parent", "reported"),
+    [
+        ("any-of", "superset", "subset", [""]),
+        ("all-of", "subset", "superset", [""]),
+        ("self-only", "relevant", "relevant", ["", ".1"]),
+    ],
+)
+def test_sub_rules(
+    aggregation: Aggregation, to_sub: str, to_parent: str, reported: list[str]
+) -> None:
+    """A rule and its sub-rules are related; a roll-up reports for them."""
+    spec = _spec_with_sub_rules(aggregation)
+    run = _run(RuleBasedChecker(str(DATA / NO_SUPPLIER2), compliance=spec))
+    rules = {rule["id"]: rule for rule in run["tool"]["driver"]["rules"]}
+    related = {}
+    for source, rule in rules.items():
+        for link in rule.get("relationships", [])[1:]:  # the first is to a taxon
+            target = link["target"]
+            assert list(rules)[target["index"]] == target["id"]  # §3.52.2
+            related[source, target["id"]] = link["kinds"]
+    first, second = SUPPLIER_RULE + ".1", SUPPLIER_RULE + ".2"
+    assert related == {
+        (SUPPLIER_RULE, first): [to_sub],
+        (first, SUPPLIER_RULE): [to_parent],
+        (SUPPLIER_RULE, second): ["relevant"],
+        (second, SUPPLIER_RULE): ["relevant"],
+    }
+    assert rules[SUPPLIER_RULE]["properties"]["aggregation"] == aggregation
+    assert (f"through {SUPPLIER_RULE}." in rules[first]["fullDescription"]["text"]) == (
+        reported == [""]
+    )
+    ids = {r["ruleId"] for r in run["results"]}
+    assert {i for i in ids if i.startswith(SUPPLIER_RULE)} == {
+        SUPPLIER_RULE + suffix for suffix in reported
+    }
 
 
 def test_document_problems() -> None:

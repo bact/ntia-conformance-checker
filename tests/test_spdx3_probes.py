@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from html import unescape
 from pathlib import Path
@@ -18,12 +18,12 @@ import pytest
 from ntia_conformance_checker import BSIChecker, RuleBasedChecker
 from ntia_conformance_checker.constants import SUPPORTED_COMPLIANCE_STANDARDS_DESC
 from ntia_conformance_checker.model import RelationshipPattern
-from ntia_conformance_checker.spec import ProbeRef
+from ntia_conformance_checker.spec import ProbeRef, SpecRule
 from ntia_conformance_checker.spec_loader import SpecLoadError, load_spec
 
 if TYPE_CHECKING:
     from ntia_conformance_checker.probes import CheckerProtocol
-    from ntia_conformance_checker.spec import Spec
+    from ntia_conformance_checker.spec import Aggregation, Provision, Spec
 
 DATA = Path(__file__).parent / "data"
 # The app (root) contains the model, trained on dataset and tested on test-dataset
@@ -653,6 +653,169 @@ def test_reports_tell_advisory_from_required_information(
         for result in results
         if result["ruleId"].startswith("SBOM-DEMO")
     } == {sarif}
+
+
+def _property(kind: str, name: str) -> ProbeRef:
+    params = {"kind": kind, "properties": [name]}
+    return ProbeRef(name="require_property", params=params)
+
+
+def _attribute(name: str) -> ProbeRef:
+    return ProbeRef(name="require_component_attribute", params={"attribute": name})
+
+
+CREATED_USING = ProbeRef(
+    name="require_document_property", params={"properties": ["createdUsing"]}
+)
+COMMENT = _property("dataset", "comment")
+SUMMARY = _property("dataset", "summary")
+ATTR_VERSION = _attribute("version")
+
+
+def _check_sub_rules(  # pylint: disable=too-many-arguments
+    tmp_path: Path,
+    aggregation: Aggregation,
+    probes: tuple[ProbeRef, ...],
+    *,
+    provision: Provision = "requirement",
+    own_probe: ProbeRef | None = None,
+    edits: Sequence[Edit] = (),
+) -> RuleBasedChecker:
+    """Check the AI fixture against rule A?, after its sub-rules A1?, A2? etc.
+    in the spec, which are recommendations."""
+    sbom = json.loads(AI.read_text(encoding="utf-8"))
+    for edit in edits:
+        edit(sbom["@graph"])
+    path = tmp_path / "sbom.json"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    spec = _spec(tmp_path, "property", "kind: dataset, properties: [name]")
+    rule = replace(
+        spec.rules[0],
+        aggregation=aggregation,
+        provision=provision,
+        element_id="version",
+        probe=own_probe,
+    )
+    subs = [
+        SpecRule(
+            number=1,
+            sub=i,
+            parent=rule.slug,
+            slug=f"demo-a{i}",
+            spec_category="c",
+            competency_question=f"A{i}?",
+            provision="recommendation",
+            probe=probe,
+        )
+        for i, probe in enumerate(probes, 1)
+    ]
+    return RuleBasedChecker(
+        str(path), compliance=replace(spec, rules=(*subs, rule)), sbom_spec="spdx3"
+    )
+
+
+@pytest.mark.parametrize(
+    ("aggregation", "probes", "provision", "rows", "listed"),
+    [
+        ("any-of", (COMMENT, _property("dataset", "name")), "requirement", "TFT", ""),
+        ("any-of", (COMMENT, SUMMARY), "requirement", "FFF", "TestData"),
+        ("any-of", (COMMENT, SUMMARY), "recommendation", "FFF", "TestData"),
+        ("all-of", (COMMENT, SUMMARY), "permission", "FFF", ""),
+        ("any-of", (ATTR_VERSION, ATTR_VERSION), "permission", "FFF", ""),
+        (
+            "any-of",
+            (ATTR_VERSION, ATTR_VERSION),
+            "recommendation",
+            "FFF",
+            "TrainingData",
+        ),
+        ("any-of", (ATTR_VERSION, _attribute("name")), "requirement", "TFT", ""),
+        (
+            "all-of",
+            (ATTR_VERSION, _attribute("name")),
+            "requirement",
+            "FFT",
+            "TrainingData",
+        ),
+        ("any-of", (ATTR_VERSION, CREATED_USING), "requirement", "FFF", "TrainingData"),
+        ("all-of", (CREATED_USING, COMMENT), "requirement", "FFF", "TestData"),
+        ("any-of", (CREATED_USING, CREATED_USING), "requirement", "FFF", ""),
+    ],
+)
+def test_reports_list_what_a_roll_up_found(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    tmp_path: Path,
+    reports: Reports,
+    aggregation: Aggregation,
+    probes: tuple[ProbeRef, ...],
+    provision: Provision,
+    rows: str,
+    listed: str,
+) -> None:
+    """The components of a roll-up are listed by its provision, not those of its
+    sub-rules, whose rows are marked."""
+    comment = _set("dataset", comment="c")
+    checker = _check_sub_rules(
+        tmp_path, aggregation, probes, provision=provision, edits=[comment]
+    )
+    assert checker.table_elements == [
+        (label, row == "T") for label, row in zip(("A?", "A1?", "A2?"), rows)
+    ]
+    assert checker.sub_rule_rows == {1, 2}
+    lists = [checker.all_components_without_info]
+    lists.append(checker.components_without_advisory_info)
+    if provision != "requirement":
+        lists.reverse()
+    assert [
+        [(label, ", ".join(sorted(name for name, _ in found))) for label, found in part]
+        for part in lists
+    ] == [[("A?", listed)] if listed else [], []]
+    for report in reports(checker):
+        assert "  - A1?" in report
+        assert "- A?" not in report
+        assert 'Rows that start with "-" do not count on their own' in report
+        assert ("in these components:" in report) is bool(listed)
+
+
+def test_reports_of_a_self_only_rule(tmp_path: Path, reports: Reports) -> None:
+    """The sub-rules of a self-only rule are reported like any other rule."""
+    name = _property("dataset", "name")
+    checker = _check_sub_rules(tmp_path, "self-only", (COMMENT,), own_probe=name)
+    assert checker.table_elements == [("A?", True), ("A1?", False)]
+    assert not checker.sub_rule_rows
+    assert not checker.all_components_without_info
+    assert [label for label, _ in checker.components_without_advisory_info] == ["A1?"]
+    for report in reports(checker):
+        assert "Rows that start" not in report
+
+
+def test_kind_of_a_roll_up(tmp_path: Path) -> None:
+    """The kind of its sub-rules is named if no component has it."""
+    model = _property("ai_model", "name")
+    checker = _check_sub_rules(tmp_path, "any-of", (model, model), edits=APPLICATION)
+    (entry,) = checker.output_json()["conformanceMessages"]
+    assert entry["message"].endswith("that they are about: ai_model.")
+    results = checker.output_sarif()["runs"][0]["results"]
+    (sarif,) = [r for r in results if r["kind"] == "notApplicable"]
+    assert sarif["message"]["text"].endswith("that the rule is about: ai_model.")
+
+
+def test_sarif_of_an_inapplicable_sub_rule(tmp_path: Path) -> None:
+    """The results of a roll-up say nothing about a sub-rule without any."""
+    probes = (_property("ai_model", "name"), CREATED_USING)
+    checker = _check_sub_rules(tmp_path, "any-of", probes, edits=APPLICATION)
+    rules = checker.output_sarif()["runs"][0]["tool"]["driver"]["rules"]
+    kinds = {
+        (rule["id"], link["target"]["id"]): link["kinds"]
+        for rule in rules
+        for link in rule.get("relationships", [])
+        if link["target"]["id"].startswith(RULE_ID)
+    }
+    assert kinds == {
+        (RULE_ID, f"{RULE_ID}.1"): ["relevant"],
+        (f"{RULE_ID}.1", RULE_ID): ["relevant"],
+        (RULE_ID, f"{RULE_ID}.2"): ["superset"],
+        (f"{RULE_ID}.2", RULE_ID): ["subset"],
+    }
 
 
 PROBES = [

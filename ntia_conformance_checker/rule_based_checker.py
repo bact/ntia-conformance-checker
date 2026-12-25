@@ -26,6 +26,7 @@ from .model import Finding, RuleResult
 from .probes import check_params, lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
+from .rule_results import roll_up_result
 from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule
 from .spec_probes import probe_problem
 
@@ -96,9 +97,9 @@ class RuleBasedChecker(BaseChecker):
         Raises:
             ValueError: If ``compliance`` is empty or not a registered spec id,
                 if ``sbom_spec`` is not supported, if two rules of the spec
-                have the same id, if the spec does not have the maturity
-                level, or if the checker cannot evaluate an active rule of
-                the spec.
+                have the same id, if a sub-rule does not fit its parent, if the
+                spec does not have the maturity level, or if the checker cannot
+                evaluate an active rule of the spec.
         """
         if not compliance:
             raise ValueError("No compliance standard given; use a spec id or a Spec.")
@@ -109,9 +110,10 @@ class RuleBasedChecker(BaseChecker):
         self._check_probes()
         self._maturity = self._spec.resolve_maturity(maturity)
         for rule in self._spec.active_rules(self._maturity):
-            self._probe(rule, rule.probe)
-            for override in rule.probe.overrides.values() if rule.probe else ():
-                self._probe(rule, override)
+            if rule.aggregation not in ("any-of", "all-of"):  # these have no probe
+                self._probe(rule, rule.probe)
+                for override in rule.probe.overrides.values() if rule.probe else ():
+                    self._probe(rule, override)
         # BaseChecker.__init__ reads MIN_ELEMENTS to list the components
         # that miss information; a subclass may set its own baseline list,
         # also an empty one.
@@ -126,9 +128,7 @@ class RuleBasedChecker(BaseChecker):
             file=file, validate=validate, compliance=self._spec.id, sbom_spec=sbom_spec
         )
 
-        self._rule_results = {
-            result.rule_id: result for result in map(self._result, self._spec.rules)
-        }
+        self._rule_results = self._all_results()
         self._adopt_rule_results()
         self.compliant = bool(self.doc) and self.check_compliance()
         self._report_empty_maturity_levels()
@@ -144,8 +144,13 @@ class RuleBasedChecker(BaseChecker):
             (self._label(rule), self._result_of(rule).outcome == "present")
             for rule in rows
         ]
+        self.sub_rule_rows.update(
+            i for i, rule in enumerate(rows) if self._spec.is_rolled_up(rule)
+        )
         self._advisory_rows = frozenset(
-            i for i, rule in enumerate(rows) if rule.provision == "recommendation"
+            i
+            for i, rule in enumerate(rows)
+            if rule.provision == "recommendation" and i not in self.sub_rule_rows
         )
 
     @property
@@ -190,10 +195,21 @@ class RuleBasedChecker(BaseChecker):
 
         Returns:
             dict[str, Any]: The report of :class:`BaseChecker`, plus
-                ``ruleResults``: the result of every rule, in spec order, and
+                ``ruleResults``: the result of every rule, in spec order,
                 ``maturityLevel`` if the checker evaluates a level above the
-                baseline.
+                baseline. A sub-rule has the id of its rule in ``parent``, and
+                that rule has its :data:`~.spec.Aggregation` in
+                ``aggregation``: if it is ``any-of`` or ``all-of``, its
+                sub-rules do not count for the verdict themselves.
         """
+        relations: dict[str, dict[str, str]] = {}
+        for rule in self._spec.rules:
+            relation: dict[str, str] = {}
+            if parent := self._spec.parent_rule(rule):
+                relation["parent"] = self._spec.rule_id(parent)
+            if rule.aggregation:
+                relation["aggregation"] = rule.aggregation
+            relations[self._spec.rule_id(rule)] = relation
         level = {"maturityLevel": self._maturity} if self._maturity else {}
         return {
             **super().output_json(),
@@ -201,6 +217,7 @@ class RuleBasedChecker(BaseChecker):
             "ruleResults": [
                 {
                     "id": result.rule_id,
+                    **relations[result.rule_id],
                     "outcome": result.outcome,
                     "findings": [
                         {"id": f.component_id, "name": f.component_name, "note": f.note}
@@ -294,10 +311,12 @@ class RuleBasedChecker(BaseChecker):
 
     def _check_rule_ids(self) -> None:
         """
-        Check that every rule of the spec has its own id.
+        Check that every rule of the spec has its own id, and that sub-rules
+        are valid.
 
         Raises:
-            ValueError: If a rule id cannot be composed, or two rules share one.
+            ValueError: If a rule id cannot be composed, two rules share one,
+                or a sub-rule does not fit its parent.
         """
         try:
             ids = [self._spec.rule_id(rule) for rule in self._spec.rules]
@@ -308,6 +327,10 @@ class RuleBasedChecker(BaseChecker):
             raise ValueError(
                 f"Spec {self._spec.id!r}: duplicate rule ids: {', '.join(duplicates)}"
             )
+        try:
+            self._spec.check_sub_rules()
+        except ValueError as err:
+            raise ValueError(f"Spec {self._spec.id!r}, {err}") from err
 
     def _check_probes(self) -> None:
         """
@@ -398,14 +421,15 @@ class RuleBasedChecker(BaseChecker):
         Information is required if a rule with the ``requirement`` provision is
         about it. That of the other rules leaves ``all_components_without_info``
         for ``components_without_advisory_info`` if a rule recommends it, and is
-        in neither list if the rules only permit it. What the rules about one
-        kind of component found is added to either list.
+        in neither list if the rules only permit it. What the roll-ups and the
+        rules about one kind of component found is added to either list. The
+        sub-rules of a roll-up are left out, as the roll-up reports for them.
         """
         names = {
             provision: set(
                 self._element_names(
                     rule
-                    for rule in self._reported_rules()
+                    for rule in self._counted_rules()
                     if rule.provision == provision
                 )
             )
@@ -429,7 +453,7 @@ class RuleBasedChecker(BaseChecker):
         self, provision: Provision
     ) -> list[tuple[str, list[tuple[str, str]]]]:
         """
-        Get what the failing rules about one kind of component found.
+        Get what the failing roll-ups and rules about one kind of component found.
 
         Args:
             provision: The provision of the rules to include.
@@ -437,8 +461,10 @@ class RuleBasedChecker(BaseChecker):
         Returns:
             list[tuple[str, list[tuple[str, str]]]]: For each such rule, its
                 label and the (name, SPDX ID) of each component; the note of a
-                finding, or else the ID, stands in for a missing name. Empty if
-                no component was evaluated, which the reports state themselves.
+                finding, or else the ID, stands in for a missing name. A finding
+                about the document without a note is about no component, so it is
+                left out. Empty if no component was evaluated, which the reports
+                state themselves.
         """
         if not self.components_evaluated:
             return []
@@ -448,10 +474,11 @@ class RuleBasedChecker(BaseChecker):
                 [
                     (f.component_name or f.note or f.component_id, f.component_id)
                     for f in self._result_of(rule).findings
+                    if f.note or not f.is_document_level
                 ],
             )
-            for rule in self._reported_rules()
-            if rule.component_kinds and rule.provision == provision
+            for rule in self._counted_rules()
+            if (rule.component_kinds or rule.is_roll_up) and rule.provision == provision
         ]
         return [(label, components) for label, components in entries if components]
 
@@ -482,7 +509,7 @@ class RuleBasedChecker(BaseChecker):
                 components. Else, and if the rule has no description,
                 ``info_name``.
         """
-        for rule in self._reported_rules():
+        for rule in self._counted_rules():
             if self._element_names([rule]) == [info_name]:
                 described = rule.element_description.removeprefix("primary ")
                 return described.removeprefix("component ") or info_name
@@ -515,10 +542,10 @@ class RuleBasedChecker(BaseChecker):
             lowest: The lowest maturity level of the rules to include.
 
         Returns:
-            list[str]: Keys of ``_COMPONENTS_WITHOUT_INFO``, in spec order.
+            list[str]: The names, in spec order.
         """
         return self._element_names(
-            rule for rule in self._reported_rules() if rule.maturity >= lowest
+            rule for rule in self._counted_rules() if rule.maturity >= lowest
         )
 
     def _element_names(self, rules: Iterable[SpecRule]) -> list[str]:
@@ -530,8 +557,8 @@ class RuleBasedChecker(BaseChecker):
 
         Returns:
             list[str]: Keys of ``_COMPONENTS_WITHOUT_INFO``, in rule order.
-                Rules about one kind of component are left out, as these lists
-                are about one element of every component.
+                Roll-ups and rules about one kind of component are left out, as
+                these lists are about one element of every component.
         """
         names = {
             attr: name for name, (attr, _) in self._COMPONENTS_WITHOUT_INFO.items()
@@ -539,7 +566,7 @@ class RuleBasedChecker(BaseChecker):
         attrs = (
             _COMPONENT_ELEMENT_ATTRS.get(_element_id(rule), "")
             for rule in rules
-            if not rule.component_kinds
+            if not rule.component_kinds and not rule.is_roll_up
         )
         return list(dict.fromkeys(names[attr] for attr in attrs if attr in names))
 
@@ -549,13 +576,31 @@ class RuleBasedChecker(BaseChecker):
 
         Returns:
             list[SpecRule]: The rules of ``_ELEMENT_ORDER`` elements, in that
-                order, then the other rules; spec order within each.
+                order, then the other rules; spec order within each. Sub-rules
+                follow the rule that they belong to.
         """
         position = {element: i for i, element in enumerate(self._ELEMENT_ORDER)}
-        return sorted(
-            self._spec.active_rules(self._maturity),
+        top_level = sorted(
+            (rule for rule in self._spec.rules if not rule.parent),
             key=lambda rule: position.get(_element_id(rule), len(position)),
         )
+        active = self._spec.active_rules(self._maturity)
+        return [
+            rule
+            for top in top_level
+            for rule in (top, *self._spec.sub_rules(top))
+            if rule in active
+        ]
+
+    def _counted_rules(self) -> list[SpecRule]:
+        """
+        Get the evaluated rules that count on their own.
+
+        Returns:
+            list[SpecRule]: The reported rules, without the sub-rules that a
+                roll-up reports for.
+        """
+        return [r for r in self._reported_rules() if not self._spec.is_rolled_up(r)]
 
     def _where(self, rule: SpecRule) -> str:
         """
@@ -698,12 +743,49 @@ class RuleBasedChecker(BaseChecker):
             return None
         return Finding(component_id="document", note=note)
 
+    def _all_results(self) -> dict[str, RuleResult]:
+        """
+        Evaluate the rules of the spec, roll-ups after the other rules.
+
+        Returns:
+            dict[str, RuleResult]: Rule id to its result, in spec order.
+
+        Raises:
+            ValueError: If the checker cannot evaluate a rule.
+        """
+        rules = {self._spec.rule_id(rule): rule for rule in self._spec.rules}
+        checked = {
+            rule_id: self._result(rule)
+            for rule_id, rule in rules.items()
+            if not rule.is_roll_up
+        }
+        return {
+            rule_id: checked.get(rule_id) or self._roll_up_result(rule, checked)
+            for rule_id, rule in rules.items()
+        }
+
+    def _roll_up_result(
+        self, rule: SpecRule, results: dict[str, RuleResult]
+    ) -> RuleResult:
+        """
+        Derive the result of a roll-up from its sub-rules.
+
+        Args:
+            rule: A roll-up of the spec.
+            results: Rule id to its result, for every sub-rule of ``rule``.
+
+        Returns:
+            RuleResult: See :func:`.rule_results.roll_up_result`.
+        """
+        subs = [results[self._spec.rule_id(sub)] for sub in self._spec.sub_rules(rule)]
+        return roll_up_result(self._spec.rule_id(rule), rule.aggregation, subs)
+
     def _result(self, rule: SpecRule) -> RuleResult:
         """
         Evaluate a rule, if it is in scope and applies to the SBOM.
 
         Args:
-            rule: A rule of the spec.
+            rule: A rule of the spec that is not a roll-up.
 
         Returns:
             RuleResult: The outcome of the rule, with findings if ``missing``.

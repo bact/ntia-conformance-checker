@@ -480,8 +480,11 @@ def _descriptor(spec: Spec, rule: SpecRule, checked: bool) -> dict[str, Any]:
     clause = " ".join(filter(None, (rule.spec_clause_number, rule.spec_clause_name)))
     source = f"{spec.title}, {clause}" if clause else spec.title
     full = f"{short} This is a {rule.provision} of {spec.title}."
+    parent = spec.parent_rule(rule)
     if not checked:
         full += " The checker lists this rule but did not check it."
+    elif parent is not None and parent.is_roll_up:
+        full += f" Its result is reported through {spec.rule_id(parent)}."
     properties = {
         "elementId": rule.element_id,
         "elementConceptUris": list(rule.element_concept_uris),
@@ -491,6 +494,7 @@ def _descriptor(spec: Spec, rule: SpecRule, checked: bool) -> dict[str, Any]:
         "maturityLevel": rule.maturity,
         "maturity": spec.maturity_id(rule),
         "status": rule.status,
+        **({"aggregation": rule.aggregation} if rule.aggregation else {}),
     }
     uri = spec.rule_uri(rule)
     relationships = []
@@ -509,6 +513,42 @@ def _descriptor(spec: Spec, rule: SpecRule, checked: bool) -> dict[str, Any]:
         "relationships": relationships,
         "properties": properties,
     }
+
+
+# Aggregation -> kinds of the relationships from a rule to its sub-rule and back
+# (§3.53.3 "kinds property"). What an any-of rule finds, each of its sub-rules
+# finds too; what a sub-rule finds, its all-of rule finds too.
+_SUB_RULE_KINDS = {"any-of": ("superset", "subset"), "all-of": ("subset", "superset")}
+
+
+def _relate_sub_rules(
+    spec: Spec, outcomes: Mapping[str, RuleResult], rules: list[dict[str, Any]]
+) -> None:
+    """
+    Relate each rule and its sub-rules (§3.49.15 "relationships property").
+
+    A relationship is ``relevant`` unless both are ``present`` or ``missing``,
+    as the results of one otherwise say nothing about the other.
+
+    Args:
+        spec: The standard.
+        outcomes: Rule id to its result, for every rule of ``spec``.
+        rules: The rules of the driver, which get the relationships. Each
+            target has its index in this list (§3.52.2 "Constraints").
+    """
+    index = {rule["id"]: i for i, rule in enumerate(rules)}
+    for sub in spec.emitted_rules():
+        parent = spec.parent_rule(sub)
+        if parent is None or parent.status == "tbd":
+            continue
+        ids = spec.rule_id(parent), spec.rule_id(sub)
+        kinds = _SUB_RULE_KINDS.get(parent.aggregation, ("relevant", "relevant"))
+        if any(outcomes[i].outcome not in ("present", "missing") for i in ids):
+            kinds = ("relevant", "relevant")
+        for source, target, kind in zip(ids, reversed(ids), kinds):
+            rules[index[source]]["relationships"].append(
+                {"target": {"id": target, "index": index[target]}, "kinds": [kind]}
+            )
 
 
 # ---- Results of rules -----------------------------------------------------
@@ -538,8 +578,11 @@ def _rule_results(
     Returns:
         list[dict[str, Any]]: One result per finding if ``missing``, one if
             ``present`` or ``not-applicable``, none if ``out-of-scope`` or
-            ``not-checked``.
+            ``not-checked``, or if the rule is a sub-rule that a roll-up
+            reports for.
     """
+    if spec.is_rolled_up(rule):
+        return []
     what = rule.element_description or rule.slug
     entries: list[tuple[str, str, list[dict[str, Any]]]] = []
     level = "none"
@@ -707,6 +750,7 @@ def report_sarif(
         if spec.taxonomies.category:  # §3.14.8 "taxonomies property"
             run["taxonomies"] = [_taxonomy(spec)]
             driver["supportedTaxonomies"] = [_taxonomy_ref(spec)]
+        _relate_sub_rules(spec, outcomes, driver["rules"])
     rule_index = {rule["id"]: i for i, rule in enumerate(driver["rules"])}
     for entry in results:
         entry["ruleIndex"] = rule_index[entry["ruleId"]]

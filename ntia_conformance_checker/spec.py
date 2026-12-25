@@ -29,13 +29,14 @@ plus the uppercased :attr:`Spec.id` when that is empty -- the edition is part
 of the id because each edition is a distinct standard with its own
 requirements; ``CATEGORY`` is
 :attr:`SpecCategory.code` (e.g. ``DF``, ``COMP``); ``NNN`` is
-:attr:`SpecRule.number` zero-padded to three digits.
+:attr:`SpecRule.number` zero-padded to three digits.  A sub-rule appends
+``.M``, its :attr:`SpecRule.sub`, e.g. ``BOM-G7AI2026-MDL-006.1``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from .model import COMPONENT_ELEMENT_IDS
 
@@ -58,6 +59,18 @@ Severity = Literal["error", "warning", "note", "none"]
 Shared vocabulary for SARIF ``result.level``, a rule's default severity, and
 the CLI log/verbosity threshold.  ``note`` is the informational band (logs and
 tool notifications); no rule provision maps to it.
+"""
+
+Aggregation = Literal["", "any-of", "all-of", "self-only"]
+"""How a rule relates to its sub-rules (those whose :attr:`SpecRule.parent`
+names it).
+
+* ``any-of`` / ``all-of`` -- a *roll-up*: it has no probe, and a component (or
+  the document) passes when it passes any / every checked sub-rule.  The
+  sub-rules have their own outcomes but do not affect the verdict.
+* ``self-only`` -- the rule has its own probe; each sub-rule is a further,
+  independent rule that counts on its own.
+* ``""`` -- the rule has no sub-rules.
 """
 
 Acceptance = Literal["no_assertion", "imported"]
@@ -307,7 +320,7 @@ class SpecRule:
     number: int
     """Sequence number within ``(spec, category)``, in the order the spec
     lists the attribute.  Zero-padded to three digits as ``NNN`` in the
-    rule id."""
+    rule id.  A sub-rule has the number of its parent."""
 
     slug: str
     """Human-readable rule slug, lowercase kebab-case, **prefixed with the
@@ -404,7 +417,26 @@ class SpecRule:
 
     probe: ProbeRef | None = None
     """Probe to run for this rule.  ``None`` for catalogue-only and TBD
-    rules (they appear in the catalogue but no probe is invoked)."""
+    rules (they appear in the catalogue but no probe is invoked) and for
+    roll-ups (their result comes from their sub-rules)."""
+
+    # -- Sub-rules --------------------------------------------------------
+
+    aggregation: Aggregation = ""
+    """How the rule relates to its sub-rules; see :data:`Aggregation`."""
+
+    parent: str = ""
+    """Slug of the rule that this sub-rule belongs to; empty for a top-level
+    rule."""
+
+    sub: int = 0
+    """Sequence number of a sub-rule within its parent, 1 to 99, rendered as
+    ``.M`` at the end of the rule id; ``0`` for a top-level rule."""
+
+    @property
+    def is_roll_up(self) -> bool:
+        """True if the result of the rule comes from its sub-rules."""
+        return self.aggregation in ("any-of", "all-of")
 
     def probe_for(self, sbom_spec: str) -> ProbeRef | None:
         """
@@ -548,14 +580,16 @@ class Spec:
         return "".join(seg.capitalize() for seg in rule.slug.split("-"))
 
     def rule_id(self, rule: SpecRule) -> str:
-        """Compose the rule id ``[SPEC]-[CAT]-[NNN]``.
+        """Compose the rule id ``[SPEC]-[CAT]-[NNN]``, plus ``.[M]`` for a
+        sub-rule.
 
         The ``SPEC`` segment is :attr:`rule_prefix`, or ``SBOM-`` plus
         :attr:`id` uppercased when that is empty.
         """
         cat = self.category(rule.spec_category)
         prefix = self.rule_prefix or f"SBOM-{self.id.upper()}"
-        return f"{prefix}-{cat.code}-{rule.number:03d}"
+        suffix = f".{rule.sub}" if rule.sub else ""
+        return f"{prefix}-{cat.code}-{rule.number:03d}{suffix}"
 
     def rule_uri(self, rule: SpecRule) -> str:
         """Rule's source-spec clause URL if set, otherwise the standard URL."""
@@ -564,6 +598,51 @@ class Spec:
     def severity(self, rule: SpecRule) -> Severity:
         """The rule's severity, from its provision (emitted as SARIF ``level``)."""
         return _PROVISION_TO_SEVERITY[rule.provision]
+
+    # -- Sub-rules --------------------------------------------------------
+
+    def sub_rules(self, rule: SpecRule) -> tuple[SpecRule, ...]:
+        """
+        Get the sub-rules of a rule.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            tuple[SpecRule, ...]: The rules whose parent is ``rule``, in spec
+                order.
+        """
+        if rule.parent:
+            return ()
+        return tuple(r for r in self.rules if r.parent == rule.slug)
+
+    def parent_rule(self, rule: SpecRule) -> SpecRule | None:
+        """
+        Get the rule that a sub-rule belongs to.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            SpecRule | None: The parent; None for a top-level rule.
+        """
+        if not rule.parent:
+            return None
+        return next((r for r in self.rules if r.slug == rule.parent), None)
+
+    def is_rolled_up(self, rule: SpecRule) -> bool:
+        """
+        Check if a rule only counts through a roll-up.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            bool: True if the rule is a sub-rule of an ``any-of`` or
+                ``all-of`` rule.
+        """
+        parent = self.parent_rule(rule)
+        return parent is not None and parent.is_roll_up
 
     def component_kinds(self, rule: SpecRule) -> tuple[str, ...]:
         """
@@ -574,9 +653,104 @@ class Spec:
 
         Returns:
             tuple[str, ...]: The :attr:`ProbeRef.component_kinds` of the
-                rule's probe. Sorted; empty if the rule is about the document.
+                rule's probe;
+                those of its active sub-rules if the rule is a roll-up. Sorted;
+                empty if the rule is about the document. A roll-up that
+                :meth:`check_sub_rules` accepts has at most one.
         """
+        if rule.is_roll_up:
+            subs = [sub for sub in self.sub_rules(rule) if sub.status == "active"]
+            return tuple(sorted({k for s in subs for k in self.component_kinds(s)}))
         return tuple(sorted(rule.probe.component_kinds)) if rule.probe else ()
+
+    def check_sub_rules(self) -> None:
+        """
+        Check that sub-rules and the rules they belong to fit together.
+
+        The sub-rules of a roll-up are combined component by component, so the
+        active ones are about one kind of component at most. A rule that
+        requires an element of every component is about the kind ``component``.
+        Rules about the document fit any kind, as what they find counts for
+        every component.
+
+        Raises:
+            ValueError: If a sub-rule does not have exactly one top-level
+                parent of the same category and number, a rule has an unknown
+                aggregation, or one but no sub-rule, or a roll-up cannot be
+                computed.
+        """
+        for find_problem in (self._sub_rule_problem, self._aggregation_problem):
+            for rule in self.rules:
+                problem = find_problem(rule)
+                if problem:
+                    raise ValueError(f"rule {self.rule_id(rule)}: {problem}")
+
+    def _sub_rule_problem(self, rule: SpecRule) -> str:
+        """
+        Find what is wrong with a rule as a sub-rule.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            str: The problem; empty if there is none.
+        """
+        is_number = isinstance(rule.sub, int) and not isinstance(rule.sub, bool)
+        if (
+            not is_number
+            or bool(rule.parent) != bool(rule.sub)
+            or not 0 <= rule.sub <= 99
+        ):
+            return (
+                f"a sub-rule needs both a parent and a sub of 1..99; "
+                f"got parent {rule.parent!r}, sub {rule.sub!r}"
+            )
+        if not rule.parent:
+            return ""
+        parents = [r for r in self.rules if r.slug == rule.parent]
+        if len(parents) != 1 or parents[0].parent or not parents[0].aggregation:
+            return (
+                f"parent {rule.parent!r} must be the slug of one top-level rule "
+                f"with an aggregation"
+            )
+        if parents[0].spec_category != rule.spec_category or (
+            parents[0].number != rule.number
+        ):
+            return "a sub-rule must have the category and number of its parent"
+        return ""
+
+    def _aggregation_problem(self, rule: SpecRule) -> str:
+        """
+        Find what is wrong with a rule as the parent of its sub-rules.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            str: The problem; empty if there is none. A roll-up is evaluated
+                together with its sub-rules, so they are active at the same
+                maturity levels, and about the same components.
+        """
+        subs = [r for r in self.sub_rules(rule) if r.status == "active"]
+        kinds = self.component_kinds(rule)
+        allowed = get_args(Aggregation)
+        problem = ""
+        if rule.aggregation not in allowed:
+            problem = f"aggregation must be one of {allowed!r}; "
+            problem += f"got {rule.aggregation!r}"
+        elif rule.aggregation and not self.sub_rules(rule):
+            problem = "a rule with an aggregation needs a sub-rule"
+        elif not rule.is_roll_up:
+            pass
+        elif rule.probe is not None:
+            problem = "a roll-up must not have a probe"
+        elif (rule.status == "active") != bool(subs):
+            problem = "a roll-up must be active if, and only if, a sub-rule is"
+        elif any(r.maturity != rule.maturity for r in subs):
+            problem = "a roll-up must have the maturity of its active sub-rules"
+        elif len(kinds) > 1:
+            problem = f"sub-rules must share one component kind; got {list(kinds)!r}"
+        return problem
 
     # -- Maturity levels --------------------------------------------------
 
@@ -643,9 +817,10 @@ class Spec:
         """In-scope active rules whose failure breaks compliance.
 
         Only ``requirement`` provisions are blocking; ``recommendation`` /
-        ``permission`` rules are still emitted as findings (warning / none) but
+        ``permission`` rules are still evaluated (warning / none) but
         are advisory -- a present-but-implausible value, say, is reported
-        without making the SBOM non-conformant.  Honours the assessment
+        without making the SBOM non-conformant.  Sub-rules of a roll-up are not
+        blocking either: the roll-up counts for them.  Honours the assessment
         ``target`` the same way as :meth:`active_rules`.
         """
         return tuple(
@@ -653,6 +828,7 @@ class Spec:
             for r in self.rules
             if r.status == "active"
             and r.provision == "requirement"
+            and not self.is_rolled_up(r)
             and self._in_scope(r, target)
         )
 
