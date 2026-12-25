@@ -184,8 +184,9 @@ rules:
   # Core/Individuals/NoAssertionElement), nor has an absent supplier a default
   # meaning. So the checker finds no such statement on SPDX 3, and the supplier is
   # missing: a gap between FSCT and SPDX 3, not a result that FSCT asks for, which
-  # may change if SPDX gets a way to state it. Whether `availableFrom` to
-  # `NoAssertionElement` states it is an open question; it is read so for now.
+  # may change if SPDX gets a way to state it. `availableFrom` to
+  # `NoAssertionElement` does not state it either: it is about "the additional
+  # supplier" (Core/Vocabularies/RelationshipType), not about this one.
   - number: 3
     slug: fsct3-component-supplier-missing
     spec_category: component-attributes
@@ -202,7 +203,7 @@ rules:
       params: { attribute: supplier }
       spdx3:
         name: require_any
-        accept_with_advisory: [no_assertion, imported]
+        accept_with_advisory: [imported]
         params:
           probes:
             - name: require_property
