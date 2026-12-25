@@ -593,7 +593,8 @@ class Spdx3Adapter(SbomAdapter):
                 objects, only one of
                 ``_nested_objects`` does. The text of a license expression does
                 not if it ``is_blank_license_expression``, nor does a package
-                URL that is not one (see ``is_identifier``).
+                URL that is not one (see ``is_identifier``). A name is a text,
+                never a reference.
         """
         value = self._get_values(obj, segment)
         if value is None:
@@ -615,6 +616,8 @@ class Spdx3Adapter(SbomAdapter):
             return is_identifier(value, package_url=True)
         elif prop == "simplelicensing_licenseExpression":
             return not is_blank_license_expression(obj)
+        elif prop == "name":
+            return not _is_blank(value, noassertion)
         return _is_stated(value, noassertion)
 
     def get_components_of_kind(
