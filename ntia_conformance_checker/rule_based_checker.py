@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import inspect
-from functools import partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, get_args
 
 from spdx_tools.spdx.validation.validation_message import (
@@ -22,12 +22,12 @@ from .base_checker import (
     BaseChecker,
 )
 from .constants import DEFAULT_SBOM_SPEC
-from .model import Finding, RuleResult
+from .model import Finding, Outcome, RuleResult
 from .probes import check_params, lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
-from .rule_results import roll_up_result
-from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule
+from .rule_results import no_system_note, roll_up_result
+from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule, check_kinds
 from .spec_probes import probe_problem
 
 if TYPE_CHECKING:
@@ -38,6 +38,9 @@ _NOT_EVALUATED = Finding(
     component_id="document",
     note="No component is reachable from the SBOM root, so none was evaluated.",
 )
+
+# Kinds of component that a system can be as well, as the reports name them.
+_ROOT_KINDS = {"ai_model": "an AI model", "dataset": "a dataset"}
 
 
 def _element_id(rule: SpecRule) -> str:
@@ -97,7 +100,8 @@ class RuleBasedChecker(BaseChecker):
         Raises:
             ValueError: If ``compliance`` is empty or not a registered spec id,
                 if ``sbom_spec`` is not supported, if two rules of the spec
-                have the same id, if a sub-rule does not fit its parent, if the
+                have the same id, if a sub-rule does not fit its parent, if a
+                kind that the spec defines is not valid, if the
                 spec does not have the maturity level, or if the checker cannot
                 evaluate an active rule of the spec.
         """
@@ -127,6 +131,8 @@ class RuleBasedChecker(BaseChecker):
         super().__init__(
             file=file, validate=validate, compliance=self._spec.id, sbom_spec=sbom_spec
         )
+        for kind in self._spec.kinds:
+            self.adapter.define_kind(kind)
 
         self._rule_results = self._all_results()
         self._adopt_rule_results()
@@ -134,11 +140,14 @@ class RuleBasedChecker(BaseChecker):
         self._report_empty_maturity_levels()
         self._report_uncovered_sbom_spec()
         self._report_inapplicable_requirements()
+        self._report_advisory()
+        self._report_no_system()
+        self._report_roots_of_another_kind()
         self._sort_components_by_provision()
         rows = [
             rule
             for rule in self._reported_rules()
-            if self._result_of(rule).outcome != "not-applicable"
+            if self._result_of(rule).outcome in ("present", "missing")
         ]
         self.table_elements = [
             (self._label(rule), self._result_of(rule).outcome == "present")
@@ -162,6 +171,19 @@ class RuleBasedChecker(BaseChecker):
     def maturity(self) -> int:
         """The ordinal of the highest maturity level that the checker evaluates."""
         return self._maturity
+
+    @property
+    def system_judged_by_model(self) -> list[str]:
+        """
+        The AI models that the rules about the system were evaluated on.
+
+        Returns:
+            list[str]: The name, or else the SPDX ID, of each root of the SBOM
+                that is an ``ai_model``, sorted; empty if no rule about the
+                system was evaluated.
+        """
+        roots = self._other_kind_roots
+        return [name or ident for kind, name, ident in roots if kind == "ai_model"]
 
     def rule_results(self) -> dict[str, RuleResult]:
         """
@@ -197,7 +219,9 @@ class RuleBasedChecker(BaseChecker):
             dict[str, Any]: The report of :class:`BaseChecker`, plus
                 ``ruleResults``: the result of every rule, in spec order,
                 ``maturityLevel`` if the checker evaluates a level above the
-                baseline. A sub-rule has the id of its rule in ``parent``, and
+                baseline, and ``systemJudgedByModel``, the
+                :attr:`system_judged_by_model`, if there is one. A sub-rule has
+                the id of its rule in ``parent``, and
                 that rule has its :data:`~.spec.Aggregation` in
                 ``aggregation``: if it is ``any-of`` or ``all-of``, its
                 sub-rules do not count for the verdict themselves.
@@ -211,9 +235,11 @@ class RuleBasedChecker(BaseChecker):
                 relation["aggregation"] = rule.aggregation
             relations[self._spec.rule_id(rule)] = relation
         level = {"maturityLevel": self._maturity} if self._maturity else {}
+        models = self.system_judged_by_model
         return {
             **super().output_json(),
             **level,
+            **({"systemJudgedByModel": models} if models else {}),
             "ruleResults": [
                 {
                     "id": result.rule_id,
@@ -296,7 +322,7 @@ class RuleBasedChecker(BaseChecker):
         """Check if the spec has rules that affect the verdict, but none was
         evaluated on this SBOM."""
         outcomes = self._blocking_outcomes()
-        return outcomes == {"not-applicable"}
+        return bool(outcomes) and outcomes <= {"not-applicable", "not-checked"}
 
     def _maturity_label(self) -> str:
         """
@@ -311,12 +337,13 @@ class RuleBasedChecker(BaseChecker):
 
     def _check_rule_ids(self) -> None:
         """
-        Check that every rule of the spec has its own id, and that sub-rules
-        are valid.
+        Check that every rule of the spec has its own id, and sub-rules and
+        the kinds that the spec defines are valid.
 
         Raises:
             ValueError: If a rule id cannot be composed, two rules share one,
-                or a sub-rule does not fit its parent.
+                a sub-rule does not fit its parent, or
+                :func:`~.spec.check_kinds` does not accept the kinds.
         """
         try:
             ids = [self._spec.rule_id(rule) for rule in self._spec.rules]
@@ -331,6 +358,10 @@ class RuleBasedChecker(BaseChecker):
             self._spec.check_sub_rules()
         except ValueError as err:
             raise ValueError(f"Spec {self._spec.id!r}, {err}") from err
+        try:
+            check_kinds(self._spec.kinds, self._spec.sbom_specs)
+        except ValueError as err:
+            raise ValueError(f"Spec {self._spec.id!r}: {err}") from err
 
     def _check_probes(self) -> None:
         """
@@ -355,15 +386,16 @@ class RuleBasedChecker(BaseChecker):
         that the lists of missing information and the JSON report agree with the
         rule result: a rule can have an override of its probe, be about one kind
         of component, or accept "no assertion". A finding about the document has
-        its note as name and ``document`` as ID. The SBOM types are what the
-        document states, not a flag, so they are left as they are.
+        its note as name and ``document`` as ID. If the rule is not checked, as
+        the SBOM is not about a system, nothing is missing. The SBOM types are
+        what the document states, not a flag, so they are left as they are.
         """
         adopted = False
         for rule in self._spec.active_rules(self._maturity):
             result = self._result_of(rule)
             if (
                 rule.probe is None
-                or result.outcome not in ("present", "missing")
+                or result.outcome not in ("present", "missing", "not-checked")
                 or result.findings in ((_UNPARSED,), (_NOT_EVALUATED,))
             ):
                 continue  # The rule found nothing about the element itself
@@ -413,6 +445,125 @@ class RuleBasedChecker(BaseChecker):
                 ValidationContext(),
             )
         )
+
+    def _report_advisory(self) -> None:
+        """
+        State what a result of the spec means, and what was not checked.
+
+        Only for a spec with an :attr:`~.spec.Spec.advisory`. The rules that
+        are ``not-checked`` are named by their element.
+        """
+        if not self._spec.advisory:
+            return
+        unchecked = [
+            rule.element_description or self._spec.rule_id(rule)
+            for rule in self._spec.rules
+            if self._result_of(rule).outcome == "not-checked"
+        ]
+        text = f"Advisory: {self._spec.advisory}"
+        if unchecked:
+            text += (
+                f" Not checked ({len(unchecked)} of {len(self._spec.rules)} "
+                f"rules): {', '.join(unchecked)}."
+            )
+        self._conformance_messages.append(ValidationMessage(text, ValidationContext()))
+
+    @cached_property
+    def _system_rules(self) -> list[SpecRule]:
+        """The rules about the system that were evaluated, in spec order."""
+        return [
+            rule
+            for rule in self._spec.rules
+            if "system" in rule.component_kinds
+            and self._result_of(rule).outcome in ("present", "missing")
+        ]
+
+    @cached_property
+    def _other_kind_roots(self) -> list[tuple[str, str, str]]:
+        """
+        Find the roots that rules about the system read as another kind too.
+
+        Returns:
+            list[tuple[str, str, str]]: Kind (a key of ``_ROOT_KINDS``), name
+                and SPDX ID of each system of that kind, sorted; empty if
+                no rule about the system was evaluated.
+        """
+        if (
+            self.sbom_spec != "spdx3"  # SPDX 2 has no class for these kinds
+            or not self._system_rules
+            or not self.components_evaluated
+        ):
+            return []
+        reachable = self.reachable_component_ids
+        systems = set(self.adapter.get_components_of_kind("system", reachable))
+        return sorted(
+            (kind, *entry)
+            for kind in _ROOT_KINDS
+            for entry in self.adapter.get_components_of_kind(kind, reachable)
+            if entry in systems
+        )
+
+    def _report_no_system(self) -> None:
+        """
+        Add one advisory if the rules about the system found no system.
+
+        Each of these rules is then ``missing`` with the same note, which the
+        short text report does not show, or ``not-checked``, without a note.
+        A rule about another kind too can be evaluated without a system. If no
+        component was evaluated at all, the reports state that themselves.
+        """
+        covered = self._spec.covers_sbom_spec(self.sbom_spec)
+        if not covered or not self.components_evaluated:
+            return
+        rules = [
+            rule
+            for rule in self._spec.active_rules(self._maturity)
+            if rule.probe and "system" in rule.probe.component_kinds
+        ]
+        if not rules or self.has_components("system"):
+            return
+        unchecked = [
+            rule.element_description or self._spec.rule_id(rule)
+            for rule in rules
+            if self._result_of(rule).outcome == "not-checked"
+        ]
+        if unchecked:
+            effect = f"were not checked: {', '.join(unchecked)}."
+        elif any(rule.component_kinds == ("system",) for rule in rules):
+            effect = "could not be met."
+        else:
+            return
+        self._conformance_messages.append(
+            ValidationMessage(
+                f"Advisory: {no_system_note(self._spec.kinds)} So the rules about the "
+                f"system {effect}",
+                ValidationContext(),
+            )
+        )
+
+    def _report_roots_of_another_kind(self) -> None:
+        """
+        Add an advisory for each system that is a model or a dataset too.
+
+        A root package that is the system is so whatever else it is, so the
+        rules about the system were evaluated on it. That is how this tool
+        reads an SBOM, which the message says: no standard is quoted for it.
+        """
+        elements = ", ".join(
+            rule.element_description or self._spec.rule_id(rule)
+            for rule in self._system_rules
+        )
+        for kind, name, spdx_id in self._other_kind_roots:
+            self._conformance_messages.append(
+                ValidationMessage(
+                    f"Advisory: {name or spdx_id!r}, a root of the SBOM, is read "
+                    f"as {_ROOT_KINDS[kind]}. This tool reads it as the system "
+                    "as well, so the rules about the system were evaluated on it "
+                    f"too: {elements}. This is the reading of this tool; it is "
+                    "not taken from the standard.",
+                    ValidationContext(spdx_id=spdx_id),
+                )
+            )
 
     def _sort_components_by_provision(self) -> None:
         """
@@ -733,12 +884,18 @@ class RuleBasedChecker(BaseChecker):
         Returns:
             Finding | None: What is wrong, as an SBOM states a system, and
                 a component must be reachable from the root to be checked. None
-                if the SBOM has no component of the kind.
+                if every root package is one that the spec does not read as the
+                system, or if the SBOM has no component of the kind and the
+                spec does not require one (:attr:`~.spec.Spec.required_kinds`).
         """
+        if kind == "system" and self.adapter.has_only_excluded_roots(kind):
+            return None
         if kind == "system":
-            note = "No root element of the SBOM is a package."
+            note = no_system_note(self._spec.kinds)
         elif self.adapter.get_components_of_kind(kind, reachable_ids=None):
             note = f"No component of kind {kind!r} is reachable from the SBOM root."
+        elif kind in self._spec.required_kinds:
+            note = f"The SBOM has no component of kind {kind!r}."
         else:
             return None
         return Finding(component_id="document", note=note)
@@ -815,7 +972,11 @@ class RuleBasedChecker(BaseChecker):
             reasons = (self._no_component_finding(kind) for kind in kinds)
             finding = next((reason for reason in reasons if reason), None)
             if finding is None:
-                return RuleResult(rule_id=rule_id, outcome="not-applicable")
+                # Without a finding, a rule about the system has none to be asked of
+                unmet: Outcome = (
+                    "not-checked" if "system" in kinds else "not-applicable"
+                )
+                return RuleResult(rule_id=rule_id, outcome=unmet)
             findings = (finding,)
         return RuleResult(
             rule_id=rule_id,

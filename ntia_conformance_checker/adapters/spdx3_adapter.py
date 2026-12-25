@@ -34,6 +34,7 @@ from ntia_conformance_checker.spdx3_utils import (
     iter_relationships_by_type,
     split_spdx3_path_segment,
 )
+from ntia_conformance_checker.spec import SpecKind
 
 from .adapter_interface import SbomAdapter
 from .spdx3_values import (
@@ -144,9 +145,13 @@ class Spdx3Adapter(SbomAdapter):
         self.object_set = object_set
         self.spdx3_doc = spdx3_doc
         self._count_imported = count_imported
+        self._kinds: dict[str, SpecKind] = {}
 
     def without_imported(self) -> SbomAdapter:
-        return Spdx3Adapter(self.object_set, self.spdx3_doc, count_imported=False)
+        adapter = Spdx3Adapter(self.object_set, self.spdx3_doc, count_imported=False)
+        for kind in self._kinds.values():
+            adapter.define_kind(kind)
+        return adapter
 
     def get_doc_spec_version(self) -> str | None:
         doc_creation_info = getattr(self.spdx3_doc, "creationInfo", None)
@@ -308,6 +313,30 @@ class Spdx3Adapter(SbomAdapter):
         """IDs of the elements that the SBOM is about."""
         return get_spdx3_root_ids(self.object_set, self.spdx3_doc)
 
+    def define_kind(self, kind: SpecKind) -> None:
+        self._kinds[kind.name] = kind
+
+    def _kind_classes(self, kind: str) -> tuple[tuple[type, ...], tuple[type, ...]]:
+        """
+        Get the classes that say if a package can be of a kind.
+
+        Args:
+            kind: A key of ``SPDX3_KIND_CLASSES``.
+
+        Returns:
+            tuple[tuple[type, ...], tuple[type, ...]]: The classes that the
+                package must be of one of, and those that it must not be of:
+                the types of :meth:`define_kind` if the kind was defined.
+        """
+        defined = self._kinds.get(kind)
+        if defined is None:
+            return SPDX3_KIND_CLASSES[kind], ()
+        types = get_spdx3_element_types()
+        return (
+            tuple(types[name] for name in defined.types),
+            tuple(types[name] for name in defined.not_types),
+        )
+
     def _packages_of_kind(
         self, kind: str, reachable_ids: set[str] | None
     ) -> list[tuple[str, str, spdx3.software_Package]]:
@@ -322,10 +351,11 @@ class Spdx3Adapter(SbomAdapter):
             list[tuple[str, str, spdx3.software_Package]]: Name, SPDX ID and
                 package, sorted by name and ID.
         """
+        classes, not_classes = self._kind_classes(kind)
         packages = [
             package
             for package in get_all_packages(self.object_set)
-            if isinstance(package, SPDX3_KIND_CLASSES[kind])
+            if isinstance(package, classes) and not isinstance(package, not_classes)
         ]
         if kind == "ai_model":
             packages = [p for p in packages if _is_model(p)]
@@ -551,6 +581,15 @@ class Spdx3Adapter(SbomAdapter):
     ) -> list[tuple[str, str]]:
         return [entry[:2] for entry in self._packages_of_kind(kind, reachable_ids)]
 
+    def has_only_excluded_roots(self, kind: str) -> bool:
+        _, not_classes = self._kind_classes(kind)
+        roots = [
+            package
+            for package in get_all_packages(self.object_set)
+            if get_spdx3_element_id(package) in self._root_ids
+        ]
+        return bool(roots) and all(isinstance(root, not_classes) for root in roots)
+
     def get_components_without_properties(
         self,
         kind: str,
@@ -629,6 +668,7 @@ class Spdx3Adapter(SbomAdapter):
         classes = tuple(types[name] for name in pattern.types or ("Element",))
         return (
             isinstance(element, classes)
+            and not isinstance(element, tuple(types[n] for n in pattern.not_types))
             and (not pattern.has or self._has_any_property(element, pattern.has))
             and all(self._has_property(element, prop) for prop in pattern.has_all)
         )

@@ -64,11 +64,14 @@ Outcome = Literal["present", "missing", "not-applicable", "out-of-scope", "not-c
   ``permission`` is not a problem.
 * ``not-applicable`` -- the standard does not cover the SBOM's specification
   (:attr:`Spec.sbom_specs`), or the SBOM has no component of the kind that the
-  rule is about.
+  rule is about and the standard does not require one
+  (:attr:`Spec.required_kinds`).
 * ``out-of-scope`` -- the rule is above the evaluated maturity level.
 * ``not-checked`` -- the checker has no check for the rule
   (:attr:`SpecRule.status` is not ``active``), whatever the maturity level
-  and the SBOM's specification.
+  and the SBOM's specification; or the rule is about the system, and the
+  standard says that no root package of the SBOM is one
+  (:attr:`SpecKind.not_types`), so there is no system to ask it of.
 
 The outcome of a roll-up comes from its sub-rules; see
 :data:`~.spec.Aggregation`.
@@ -98,6 +101,10 @@ class ElementPattern:
 
     types: tuple[str, ...] = ()
     """SPDX 3 JSON type names; the element is of one of these classes or of a
+    subclass."""
+
+    not_types: tuple[str, ...] = ()
+    """SPDX 3 JSON type names; the element is of none of these classes or of a
     subclass."""
 
     has: tuple[str, ...] = ()

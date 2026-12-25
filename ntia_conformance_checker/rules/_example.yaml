@@ -20,6 +20,15 @@ spec:
   # sbom_specs: [spdx3]          # optional; SBOM specifications the standard
   #                              # can be checked on (default: any)
   uri: https://example.org/demo  # fallback help URL when a rule omits its own
+  # required_kinds: [ai_model]   # optional; kinds of component that an SBOM
+  #                              # must have (see README.md)
+  # kinds:                       # optional, with sbom_specs: [spdx3] only; which
+  #   system:                    # root packages are the system (see README.md)
+  #     root: true
+  #     types: [software_Package]
+  #     not_types: [dataset_DatasetPackage]
+  # advisory: Not mandatory.     # optional; what a result means; reports state
+  #                              # it with the rules that are not checked
   taxonomies:                    # output-format-agnostic taxonomy names (optional)
     category: demo-elements      # SARIF category-taxonomy / OSCAL catalog id
     clause: demo-clauses         # SARIF clause-taxonomy; omit to disable

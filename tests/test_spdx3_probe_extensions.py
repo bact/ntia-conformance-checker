@@ -296,6 +296,7 @@ FORMAT = f"{CONTAINS}, target: {{types: [software_File], has: [contentType]}}"
 GENERATED = "kind: dataset, relationships: [generates], direction: to"
 BY_MODEL = f"{GENERATED}, target: {{types: [ai_AIPackage]}}"
 PREPARED = f"{GENERATED}, target: {{has: [ai_modelDataPreprocessing]}}"
+NOT_MODEL = "types: [software_Package], not_types: [ai_AIPackage]"
 CSV = [_add("software_File", "file", contentType="text/csv")]
 CONTAINS_CSV = [_link("dataset", "contains", "file")]
 GENERATES = [_link("model", "generates", "dataset")]
@@ -304,6 +305,9 @@ CODES = {"verifiedUsing": [_code("sha512")]}
 HASHED = f"{CONTAINS}, target: {{has_all: [contentType, {HASH_VALUE}]}}"
 COMPLETE = f"{CONTAINS}, relationship_has: [completeness]"
 RUNTIME = f"{CONTAINS}, relationship_has: [scope/runtime]"
+
+
+SUBCLASSES = "not_types must be subclasses of one of the types"
 
 
 def _nested(depth: int) -> str:
@@ -341,6 +345,16 @@ def _scoped(scope: str) -> Edit:
             [*CSV, *CONTAINS_CSV],
             True,
         ),
+        *[
+            (f"{CONTAINS}, target: {{{target}}}", [*CSV, _link("dataset", *to)], ok)
+            for target, to, ok in (
+                (NOT_MODEL, ("contains", "app"), True),
+                (NOT_MODEL, ("contains", "model"), False),
+                (NOT_MODEL, ("contains", "file"), False),
+                ("not_types: [software_Package]", ("contains", "file"), True),
+                ("not_types: [software_Package]", ("contains", "model"), False),
+            )
+        ],
         # Not an element that the document defines
         (CONTAINS_FILE, [*CONTAINS_CSV], False),
         (CONTAINS, [*IMPORTED, _link("dataset", "contains", "imported")], True),
@@ -822,6 +836,26 @@ def test_require_any_of_attributes_on_spdx2(tmp_path: Path) -> None:
                     "{types: [software_File, ai_AIPackage], "
                     "has_all: [contentType, ai_domain]}",
                     "has_all has names that no type has together",
+                ),
+                ("{not_types: [Nope]}", r"not_types .* names: \['Nope'\]"),
+                ("{not_types: []}", "not_types must be a non-empty"),
+                *[
+                    (f"{{types: [{types}], not_types: [{left_out}]}}", message)
+                    for types, left_out, message in (
+                        ("software_File", "ai_AIPackage", SUBCLASSES),
+                        ("ai_AIPackage", "ai_AIPackage", SUBCLASSES),
+                        ("ai_AIPackage", "software_Package", SUBCLASSES),
+                        (
+                            "software_SoftwareArtifact",
+                            "software_Package, software_File, software_Snippet",
+                            "types and not_types leave no type",
+                        ),
+                    )
+                ],
+                (
+                    "{types: [software_Package], not_types: [ai_AIPackage], "
+                    "has: [ai_domain]}",
+                    "has .*'ai_domain'",
                 ),
                 ("{}", "must have at least one of"),
                 ("{has: null}", "must have at least one of"),

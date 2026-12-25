@@ -74,6 +74,23 @@ and this project adheres to [Semantic Versioning][semver].
   JSON `ruleResults` give the `parent` of a sub-rule and the `aggregation` of
   its rule, tables mark the sub-rules of a roll-up with `-` (their row
   indexes are in `sub_rule_rows`), and SARIF relates the rules
+- Rule files: `spec.advisory`, a text on what a result means that reports state
+  with the rules that are not checked, and `spec.required_kinds`, the kinds of
+  component that an SBOM must have
+- Rule files: `spec.kinds.system` (`root: true`), the SPDX 3 `types` of the
+  root packages that are the system, and the `not_types` among their
+  subclasses that are not; a
+  `target` of `require_relationship` takes `not_types` too. If the only root
+  packages are of `not_types`, the rules about the system are `not-checked` and do
+  not count for the verdict. Without the key, every root
+  package is the system. An SBOM without any root of the `types` does
+  not state its system, and these rules are `missing`. In both cases every report
+  has one advisory that says so, unless no component is reachable from the root,
+  which the reports state instead
+- When a root of an SPDX 3 SBOM is an AI model, the rules about the system are
+  evaluated on it. Reports now say so in an advisory that names the
+  root and the elements of these rules, as the reading of the tool; JSON and the
+  SARIF run properties list such models in `systemJudgedByModel`
 
 ### Changed
 

@@ -284,6 +284,15 @@ _DATASET_PROBE = (
 )
 _NAME_PROBE = _PROBE.replace("document", "component").replace("author", "name")
 _TWO_LEVELS = "maturity_levels:\n  - {level: 0, id: a}\n  - {level: 1, id: b}\n"
+_DATASET_RULE = _rule(2, "demo-b").replace(_PROBE, _DATASET_PROBE)
+_REQUIRES_DATASET = _GOOD.replace("id: demo", "id: demo\n  required_kinds: [dataset]")
+
+
+def _requires(kinds: str, probe: str) -> str:  # _GOOD with kinds and a rule about them
+    text = _GOOD.replace("id: demo", f"id: demo\n  required_kinds: {kinds}")
+    return text + _rule(2, "demo-b").replace(_PROBE, probe)
+
+
 _TWO_KINDS_PROBE = (
     "probe: { name: require_any, params: { probes: ["
     "{ name: require_property, params: { kind: dataset, properties: [name] } }, "
@@ -297,6 +306,24 @@ _REJECTED = {
         "id: demo", "id: demo\n  sbom_specs: [spdx3, spdx3]"
     ),
     "sbom_specs scalar": _GOOD.replace("id: demo", "id: demo\n  sbom_specs: spdx3"),
+    "unknown required kind": _GOOD.replace(
+        "id: demo", "id: demo\n  required_kinds: [model]"
+    ),
+    "duplicate required kind": _requires("[dataset, dataset]", _DATASET_PROBE),
+    "required_kinds scalar": _requires("dataset", _DATASET_PROBE),
+    # A rule about a component or the system is missing without one anyway.
+    "required kind component": _requires("[component]", _NAME_PROBE),
+    "required kind system": _requires(
+        "[system]",
+        "probe: { name: require_property, params: { kind: system, "
+        "properties: [name] } }",
+    ),
+    # It would require nothing.
+    "required kind without a rule": _REQUIRES_DATASET,
+    "required kind without an active rule": _REQUIRES_DATASET
+    + _DATASET_RULE.replace(f"{_DATASET_PROBE}", "status: catalogue-only"),
+    "advisory is not text": _GOOD.replace("id: demo", "id: demo\n  advisory: [a]"),
+    "blank advisory": _GOOD.replace("id: demo", "id: demo\n  advisory: '  '"),
     "bad provision": _with("provision: shall"),
     "bad status": _with("status: enabled"),
     "undeclared maturity": _with("maturity: 1"),
@@ -502,6 +529,20 @@ def test_component_kinds(
     text = text.replace(*_FOR_SPDX3)
     spec = load_spec(_write(tmp_path, text))
     assert spec.component_kinds(spec.rules[0]) == kinds
+
+
+@pytest.mark.parametrize("kind", ["ai_model", "dataset"])
+def test_rule_about_several_kinds(tmp_path: Path, kind: str) -> None:
+    """The kinds of a rule are sorted, whatever the order of its probes. Such a
+    rule is not enough to require one of the kinds."""
+    text = _requires("[]", _TWO_KINDS_PROBE).replace(*_FOR_SPDX3)
+    spec = load_spec(_write(tmp_path, text))
+    rule = spec.rules[1]
+    assert rule.component_kinds == ("dataset", "ai_model")
+    assert spec.component_kinds(rule) == ("ai_model", "dataset")
+    text = _requires(f"[{kind}]", _TWO_KINDS_PROBE).replace(*_FOR_SPDX3)
+    with pytest.raises(SpecLoadError, match=rf"no active rule is about: \['{kind}'\]"):
+        load_spec(_write(tmp_path, text))
 
 
 def test_component_kinds_of_active_sub_rules(tmp_path: Path) -> None:
@@ -724,6 +765,14 @@ def test_loader_sbom_specs(
     assert s.sbom_specs == expected
     assert s.covers_sbom_spec("spdx2") is covers_spdx2
     assert s.covers_sbom_spec("spdx3")
+
+
+def test_loader_advisory_and_required_kinds(tmp_path: Path) -> None:
+    s = load_spec(_write(tmp_path, _GOOD))
+    assert (s.advisory, s.required_kinds) == ("", ())
+    text = _REQUIRES_DATASET.replace("id: demo", "id: demo\n  advisory: Not mandatory.")
+    s = load_spec(_write(tmp_path, (text + _DATASET_RULE).replace(*_FOR_SPDX3)))
+    assert (s.advisory, s.required_kinds) == ("Not mandatory.", ("dataset",))
 
 
 def test_loader_rule_prefix(tmp_path: Path) -> None:

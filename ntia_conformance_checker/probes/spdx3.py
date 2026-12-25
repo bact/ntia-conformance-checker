@@ -34,6 +34,7 @@ from ..model import ElementPattern, Finding, RelationshipPattern
 from ..spdx3_utils import (
     SPDX3_KIND_CLASSES,
     SPDX3_RELATIONSHIP_TYPES,
+    check_spdx3_not_types,
     get_spdx3_concrete_classes,
     get_spdx3_element_types,
     get_spdx3_property_names,
@@ -71,7 +72,7 @@ _ALWAYS_PRESENT = frozenset(
 _RELATIONSHIP_KEYS = frozenset(
     {"relationships", "direction", "relationship_has", "target"}
 )
-_ELEMENT_KEYS = frozenset({"types", "has", "has_all", "relationship"})
+_ELEMENT_KEYS = frozenset({"types", "not_types", "has", "has_all", "relationship"})
 
 # How many relationships a pattern can follow from the component.
 _MAX_DEPTH = 4
@@ -333,7 +334,9 @@ def _check_element_pattern(pattern: object, depth: int) -> None:
 
     Raises:
         ValueError: If it is not a mapping of known keys, or is empty; a type is
-            not that of an SPDX 3 element; no element of these types can have one of the
+            not that of an SPDX 3 element; one of ``not_types`` is not a
+            subclass of one of ``types``, or of ``Element`` if there is none, or
+            they leave no type; no element of these types can have one of the
             properties, or all of ``has_all``; or the pattern of its
             relationship is not valid.
     """
@@ -343,6 +346,13 @@ def _check_element_pattern(pattern: object, depth: int) -> None:
     if "types" in given:
         names = _check_names(given, "types", frozenset(types))
     classes = get_spdx3_concrete_classes(*(types[name] for name in names))
+    if "not_types" in given:
+        left_out = _check_list(given, "not_types")
+        check_spdx3_not_types(names, left_out)
+        excluded = tuple(types[str(name)] for name in left_out)
+        classes = tuple(cls for cls in classes if not issubclass(cls, excluded))
+        if not classes:
+            raise ValueError(f"types and not_types leave no type: {left_out!r}")
     if "has" in given:
         _check_properties(given, "has", classes)
     if "has_all" in given:
@@ -402,6 +412,7 @@ def _element_pattern(pattern: Mapping[str, Any]) -> ElementPattern:
     nested = pattern.get("relationship")
     return ElementPattern(
         types=tuple(pattern.get("types") or ()),
+        not_types=tuple(pattern.get("not_types") or ()),
         has=tuple(pattern.get("has") or ()),
         has_all=tuple(pattern.get("has_all") or ()),
         relationship=_relationship_pattern(nested) if nested else None,
@@ -568,6 +579,9 @@ def require_relationship(  # pylint: disable=too-many-arguments
 
     * ``types``: SPDX 3 type names, e.g. ``["software_File"]``; the element is
       of one of them, or of a subclass.
+    * ``not_types``: subclasses of ``types``, or of ``Element`` without it,
+      e.g. ``["dataset_DatasetPackage"]``; the element is of none of them, or
+      of a subclass.
     * ``has``: properties as in :func:`require_property`, e.g.
       ``["contentType"]``; the element has at least one of them.
     * ``has_all``: the same; the element has every one of them. One of

@@ -547,6 +547,9 @@ def test_no_component_of_the_kind(
     listed = [("A?", [(note, "document")])] if note and edits != NO_PACKAGE else []
     assert checker.all_components_without_info == listed
     assert not checker.compliant
+    advisory = f"Advisory: {note} So the rules about the system could not be met."
+    messages = [m.validation_message for m in checker.conformance_messages]
+    assert (advisory in messages) is (kind == "system")
     if outcome == "not-applicable":
         assert not checker.table_elements
         results = checker.output_sarif()["runs"][0]["results"]
@@ -554,6 +557,50 @@ def test_no_component_of_the_kind(
         assert "no component of the kind that the rule is about: ai_model" in (
             sarif["message"]["text"]
         )
+
+
+def _root(*names: str) -> Edit:
+    """Make elements the roots of the SBOM."""
+    return _set("sbom", rootElement=[BASE + name for name in names])
+
+
+ROOT_ADVISORY = (
+    "Advisory: {}. This tool reads it as the system as well, so the rules about "
+    "the system were evaluated on it too: SBOM-DEMO-C-001. This is the reading of "
+    "this tool; it is not taken from the standard."
+)
+MODEL_ROOT = "'Model', a root of the SBOM, is read as an AI model"
+DATASET_ROOT = "'TrainingData', a root of the SBOM, is read as a dataset"
+UNNAMED_ROOT = f"'{BASE}model', a root of the SBOM, is read as an AI model"
+
+
+@pytest.mark.parametrize(
+    ("kind", "edits", "roots", "models"),
+    [
+        ("system", [], [], []),
+        ("system", [_root("model")], [MODEL_ROOT], ["Model"]),
+        ("system", [_root("dataset")], [DATASET_ROOT], []),
+        (
+            "system",
+            [_root("dataset", "app", "model"), _set("model", name=None)],
+            [UNNAMED_ROOT, DATASET_ROOT],
+            [BASE + "model"],
+        ),
+        ("ai_model", [_root("model")], [], []),  # No rule about the system
+    ],
+)
+def test_root_of_another_kind_is_reported(
+    tmp_path: Path, kind: str, edits: list[Edit], roots: list[str], models: list[str]
+) -> None:
+    """A root that is a model or a dataset gets an advisory if a rule about the
+    system was evaluated on it; the reports list such models."""
+    checker = _check(tmp_path, "property", f"kind: {kind}, properties: [name]", *edits)
+    messages = [m.validation_message for m in checker.conformance_messages]
+    assert messages == [ROOT_ADVISORY.format(root) for root in roots]
+    assert checker.system_judged_by_model == models
+    assert checker.output_json().get("systemJudgedByModel", []) == models
+    properties = checker.output_sarif()["runs"][0]["properties"]
+    assert properties.get("systemJudgedByModel", []) == models
 
 
 Reports = Callable[[RuleBasedChecker], tuple[str, str]]

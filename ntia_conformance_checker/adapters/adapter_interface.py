@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
 
 from ntia_conformance_checker.model import RelationshipPattern
+from ntia_conformance_checker.spec import SpecKind
 
 _SPDX3_ONLY = (
     "Cannot evaluate an SPDX 3 property or relationship on this SBOM; "
@@ -173,6 +174,15 @@ class SbomAdapter(ABC):
             preferred value (name or SPDX ID) as needed.
         """
 
+    def define_kind(self, kind: SpecKind) -> None:
+        """
+        Say which components are of a kind, in place of what the adapter says.
+
+        Args:
+            kind: The kind and its SPDX 3 types. An adapter of another SBOM
+                specification has no such types, so it leaves the kind as it is.
+        """
+
     def get_components_of_kind(
         self, kind: str, reachable_ids: set[str] | None
     ) -> list[tuple[str, str]]:
@@ -191,6 +201,20 @@ class SbomAdapter(ABC):
             ValueError: If the SBOM specification does not tell the kind.
         """
         raise ValueError(_SPDX3_ONLY)
+
+    def has_only_excluded_roots(self, kind: str) -> bool:
+        """
+        Check if the SBOM is about packages that :meth:`define_kind` leaves out.
+
+        Args:
+            kind: A kind that is a root of the SBOM.
+
+        Returns:
+            bool: True if a root of the SBOM is a package, and every such root is
+                of one of the ``not_types`` of the kind.
+        """
+        del kind
+        return False
 
     def get_components_without_properties(
         self,

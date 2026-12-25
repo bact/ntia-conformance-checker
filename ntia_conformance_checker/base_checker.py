@@ -200,6 +200,11 @@ class BaseChecker(ABC):
         """The ordinal of the highest maturity level evaluated; 0 is the baseline."""
         return 0
 
+    @property
+    def system_judged_by_model(self) -> list[str]:
+        """The AI models that rules about the system were evaluated on, by name."""
+        return []
+
     @abstractmethod
     def check_compliance(self) -> bool:
         """Abstract method to check compliance/conformance."""

@@ -16,6 +16,13 @@ the schema:
         title: 2021 NTIA SBOM Minimum Elements
         sbom_specs: [spdx2, spdx3]               # optional; default any
         uri: https://...
+        advisory: The elements are not mandatory.  # optional; stated in reports
+        required_kinds: [ai_model]               # optional; default none
+        kinds:                                   # optional; needs sbom_specs: [spdx3]
+            system:
+                root: true
+                types: [software_Package]
+                not_types: [dataset_DatasetPackage]
         taxonomies:                              # output-format-agnostic names
             category: ntia-minimum-elements
             clause: ntia-clauses
@@ -60,6 +67,7 @@ import yaml
 from . import probes
 from .constants import SUPPORTED_SBOM_SPECS
 from .model import ELEMENT_IDS
+from .spdx3_utils import SPDX3_KIND_CLASSES
 from .spec import (
     DEFAULT_MATURITY_LEVELS,
     Aggregation,
@@ -67,10 +75,12 @@ from .spec import (
     Provision,
     Spec,
     SpecCategory,
+    SpecKind,
     SpecMaturity,
     SpecRule,
     SpecTaxonomies,
     Status,
+    check_kinds,
 )
 from .spec_probes import acceptance_values_problem, probe_problem
 
@@ -96,6 +106,12 @@ _PROBE_ALLOWED = {f.name for f in fields(ProbeRef)} - {"overrides"}
 _STATUS_VALUES: frozenset[str] = frozenset(get_args(Status))
 _PROVISION_VALUES: frozenset[str] = frozenset(get_args(Provision))
 _AGGREGATION_VALUES: frozenset[str] = frozenset(get_args(Aggregation))
+
+# Every rule about one of these is ``missing`` on an SBOM without such a
+# component, so ``required_kinds`` cannot name them.
+_ALWAYS_REQUIRED_KINDS = frozenset({"component", "system"})
+
+_KIND_ALLOWED = {f.name for f in fields(SpecKind)} - {"name"}
 
 # Without a rule_prefix, spec_id is uppercased into rule ids, so it must be a
 # hyphen-free, uppercase-safe token (start with a letter, then letters/digits).
@@ -144,6 +160,12 @@ def load_spec(path: str | Path) -> Spec:
     spec_block["sbom_specs"] = _build_sbom_specs(
         spec_block.get("sbom_specs", []), yaml_path
     )
+    spec_block["required_kinds"] = _build_required_kinds(
+        spec_block.get("required_kinds", []), yaml_path
+    )
+    spec_block["kinds"] = _build_kinds(
+        spec_block.get("kinds", {}), spec_block["sbom_specs"], yaml_path
+    )
     prefix = spec_block.get("rule_prefix", "")
     if not isinstance(prefix, str) or (
         prefix and not _RULE_PREFIX_RE.fullmatch(prefix)
@@ -152,6 +174,7 @@ def load_spec(path: str | Path) -> Spec:
             f"{yaml_path}: spec rule_prefix must match {_RULE_PREFIX_RE.pattern!r}; "
             f"got {prefix!r}"
         )
+    _reject_blank_advisory(spec_block.get("advisory", ""), yaml_path)
     categories = tuple(
         _build_category(c, yaml_path)
         for c in _require_list(raw, "categories", yaml_path)
@@ -181,6 +204,7 @@ def load_spec(path: str | Path) -> Spec:
         spec.check_sub_rules()
     except ValueError as exc:
         raise SpecLoadError(f"{yaml_path}: {exc}") from exc
+    _validate_required_kinds(spec, yaml_path)
     _check_probes(spec, yaml_path)
     return spec
 
@@ -522,6 +546,21 @@ def _check_probe_attribute(probe: ProbeRef, element_id: str, where: str) -> None
         )
 
 
+def _reject_blank_advisory(advisory: str, path: Path) -> None:
+    """
+    Check that the spec's ``advisory`` is not only white space.
+
+    Args:
+        advisory: The YAML value; an empty one means that there is no advisory.
+        path: The YAML file, for error messages.
+
+    Raises:
+        SpecLoadError: If ``advisory`` is blank but not empty.
+    """
+    if advisory and not advisory.strip():
+        raise SpecLoadError(f"{path}: spec advisory is blank; got {advisory!r}")
+
+
 def _build_sbom_specs(raw: Any, path: Path) -> tuple[str, ...]:
     """
     Validate the spec's ``sbom_specs`` list.
@@ -546,6 +585,136 @@ def _build_sbom_specs(raw: Any, path: Path) -> tuple[str, ...]:
     if len(set(raw)) != len(raw):
         raise SpecLoadError(f"{path}: spec sbom_specs has duplicates: {raw!r}")
     return tuple(raw)
+
+
+def _build_required_kinds(raw: Any, path: Path) -> tuple[str, ...]:
+    """
+    Validate the spec's ``required_kinds`` list.
+
+    Args:
+        raw: The YAML value; an empty list means that no kind is required.
+        path: The YAML file, for error messages.
+
+    Returns:
+        tuple[str, ...]: The kinds of component, as listed.
+
+    Raises:
+        SpecLoadError: If ``raw`` is not a list of distinct kinds of component
+            that an SBOM can be without.
+    """
+    kinds = sorted(set(SPDX3_KIND_CLASSES) - _ALWAYS_REQUIRED_KINDS)
+    if (
+        not isinstance(raw, list)
+        or not all(isinstance(v, str) and v in kinds for v in raw)
+        or len(set(raw)) != len(raw)
+    ):
+        raise SpecLoadError(
+            f"{path}: spec required_kinds must be a list of distinct kinds drawn "
+            f"from {kinds!r}; got {raw!r}"
+        )
+    return tuple(raw)
+
+
+def _build_kinds(
+    raw: Any, sbom_specs: tuple[str, ...], path: Path
+) -> tuple[SpecKind, ...]:
+    """
+    Validate the spec's ``kinds`` mapping.
+
+    Args:
+        raw: The YAML value: kind to its definition; an empty mapping means
+            that the spec defines no kind.
+        sbom_specs: The spec's ``sbom_specs``, validated.
+        path: The YAML file, for error messages.
+
+    Returns:
+        tuple[SpecKind, ...]: The definitions, as listed.
+
+    Raises:
+        SpecLoadError: If ``raw`` is not a mapping of kinds to definitions of
+            the right form (see :func:`_build_kind`), or
+            :func:`~.spec.check_kinds` does not accept them.
+    """
+    if not isinstance(raw, dict):
+        raise SpecLoadError(f"{path}: spec kinds must be a mapping; got {raw!r}")
+    kinds = tuple(_build_kind(name, kind, path) for name, kind in raw.items())
+    try:
+        check_kinds(kinds, sbom_specs)
+    except ValueError as exc:
+        raise SpecLoadError(f"{path}: {exc}") from exc
+    return kinds
+
+
+def _build_kind(name: object, raw: Any, path: Path) -> SpecKind:
+    """
+    Build the definition of a kind, and check its form.
+
+    Args:
+        name: The kind.
+        raw: The YAML value: ``root``, ``types``, and ``not_types``
+            (optional).
+        path: The YAML file, for error messages.
+
+    Returns:
+        SpecKind: The definition; :func:`~.spec.check_kinds` says if it is
+            valid.
+
+    Raises:
+        SpecLoadError: If ``raw`` is not a mapping of these keys; ``root`` is
+            not a boolean; or ``types`` or ``not_types`` is not a list of
+            distinct names, or ``types`` is empty.
+    """
+    where = f"spec kinds.{name}"
+    if not isinstance(raw, dict):
+        raise SpecLoadError(f"{path}: {where} must be a mapping; got {raw!r}")
+    _reject_unknown(raw, _KIND_ALLOWED, where, path)
+    root = raw.get("root", False)
+    if not isinstance(root, bool):
+        raise SpecLoadError(f"{path}: {where}.root must be a boolean; got {root!r}")
+    lists = {key: raw.get(key, []) for key in ("types", "not_types")}
+    for key, names in lists.items():
+        if (
+            not isinstance(names, list)
+            or not all(isinstance(n, str) for n in names)
+            or len(set(names)) != len(names)
+            or not names
+            and key == "types"
+        ):
+            raise SpecLoadError(
+                f"{path}: {where}.{key} must be a list of distinct SPDX 3 type "
+                f"names{', not empty' if key == 'types' else ''}; got {names!r}"
+            )
+    return SpecKind(
+        name=str(name),
+        root=root,
+        types=tuple(lists["types"]),
+        not_types=tuple(lists["not_types"]),
+    )
+
+
+def _validate_required_kinds(spec: Spec, path: Path) -> None:
+    """
+    Check that an active rule is about each of the spec's ``required_kinds``.
+
+    A required kind makes the rules about it ``missing``, so one without such
+    a rule would require nothing. A rule about several kinds does not count, as
+    another kind can meet it.
+
+    Args:
+        spec: The spec, with its rules.
+        path: The YAML file, for error messages.
+
+    Raises:
+        SpecLoadError: If no active rule is about one of the kinds alone.
+    """
+    kinds = [spec.component_kinds(rule) for rule in spec.active_rules()]
+    checked = {names[0] for names in kinds if len(names) == 1}
+    unused = [kind for kind in spec.required_kinds if kind not in checked]
+    if unused:
+        raise SpecLoadError(
+            f"{path}: spec required_kinds has kinds that no active rule is "
+            f"about: {unused!r}"
+        )
 
 
 def _build_taxonomies(raw: Any, path: Path) -> SpecTaxonomies:

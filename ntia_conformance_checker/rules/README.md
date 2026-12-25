@@ -116,6 +116,7 @@ The pattern of an element has at least one of these keys:
 | Key | The element matches if |
 | --- | --- |
 | `types` | it is of one of these types, or of a subclass |
+| `not_types` | it is of none of these types, nor of a subclass; each must be a subclass of one of `types`, or of `Element` without it |
 | `has` | it has at least one of these properties |
 | `has_all` | it has every one of these properties; one of `types`, or a subclass that is not left out, must be able to have them all |
 | `relationship` | it is in a relationship of this pattern (the keys above; `direction` is that of the element), with an element that the pattern has not come through |
@@ -183,7 +184,8 @@ probe:
   kinds are still evaluated. If it has none of any of the kinds, the rule is
   `not-applicable` or `missing`, see [Kinds](#kinds).
 - Such a rule cannot be a sub-rule of a [roll-up](#sub-rules), which combines
-  components of one kind.
+  components of one kind, and does not count as the rule that a kind in
+  `required_kinds` needs.
 
 Use an `any-of` rule with [sub-rules](#sub-rules) instead if each alternative needs
 its own outcome.
@@ -296,6 +298,7 @@ probe:
   (`component` for a `require_component_attribute` probe without a `kind`), or the
   same kinds. On SPDX 2 only `component` and `system` can be told, so a probe that
   runs on both specifications can be about these two only.
+- A spec with `kinds` is for SPDX 3 alone, so its rules have no overrides.
 - The list of components without the element, or the JSON key of a document
   element, takes what the rule finds, so every report agrees with the rule
   result. Rules whose `probe` reads the same `attribute` therefore have the same
@@ -325,20 +328,73 @@ with `kind: informational` and `level: none`.
 
 `kind` is one of:
 
-| Kind | SPDX 3.0.1 components |
-| --- | --- |
-| `component` | every `Package`, including `AIPackage` and `DatasetPackage` |
-| `ai_model` | every `AIPackage`, except one that is an `application` and not also a `model` |
-| `dataset` | every `DatasetPackage` |
-| `system` | every `Package` that is a root of the SBOM (see "Roots" in [FAQ.md](../../FAQ.md)); some standards call it the primary component |
+| Kind | SPDX 3.0.1 components | Defined in |
+| --- | --- | --- |
+| `component` | every `Package`, including `AIPackage` and `DatasetPackage` | the adapter |
+| `ai_model` | every `AIPackage`, except one that is an `application` and not also a `model` | the adapter |
+| `dataset` | every `DatasetPackage` | the adapter |
+| `system` | every `Package` that is a root of the SBOM (see "Roots" in [FAQ.md](../../FAQ.md)); some standards call it the primary component | the adapter, or `kinds` of the spec |
 
 On SPDX 2, `require_component_attribute` can ask for `component`, every package,
 or `system`, every package that the document describes.
 
+A spec can say which root packages are the system, for all its rules:
+
+```yaml
+spec:
+  sbom_specs: [spdx3]
+  kinds:
+    system:
+      root: true
+      types: [software_Package]
+      not_types: [dataset_DatasetPackage]
+```
+
+- `types`: type names as in SPDX 3.0.1 JSON, each `software_Package` or a
+  subclass of it. A root of one of them, or of a subclass, is the system.
+- `not_types` (optional): subclasses of `types`. A root of one of them, or of a
+  subclass, is not the system.
+- `root`: `true`, as the system is a root element of the SBOM. It tells a kind
+  that is a root from one that is any element of the types.
+- Only `system` can be defined, and only in a spec for SPDX 3 alone, as the
+  names are those of SPDX 3. Anything else, a `root` that is missing, `false`
+  or not a boolean included, is an error when the file is loaded.
+- Without `kinds`, every root package is the system.
+- If no root is the system, the rules about it are `missing`, and the finding says
+  what a system is. So does one advisory in every report, unless the only such
+  rules have a `require_component_attribute` probe. If no component at all is
+  reachable from the root, such as when the root is an organization, the reports
+  say that instead.
+- But if the SBOM has root packages and every one is of `not_types`, it is about
+  something else than a system. The rules about the system are then
+  `not-checked`: they give no finding and do not count for the verdict, and the
+  advisory names their elements and says why. A rule about
+  [several kinds](#probes) is still evaluated on the others. An SBOM on which no
+  requirement is checked is not conformant.
+- The property names of a probe with `kind: system` are checked against every
+  package class, not against this definition. So a property that only a class
+  in `not_types` has is no error, and its rule is always `missing`.
+
 Only components reachable from the SBOM root are checked. If there is none of
-the kind, the rule is `not-applicable`, or `missing` if the kind is `system` or
-the SBOM has an unreachable one. An element that a component is related to, by
-`via` or a `target`, counts as evidence whether or not it is reachable itself.
+the kind, the rule is `not-applicable`, or `missing` if the kind is `system` (but
+see `not_types` above) or one of the `required_kinds` of the spec, or the SBOM has
+an unreachable one. An element that a component is related to, by `via` or a
+`target`, counts as evidence whether or not it is reachable itself.
+
+A system can be an `ai_model` or a `dataset` as well. If rules about the system
+were evaluated, other than with a `require_component_attribute` probe, every report
+then has an advisory that names such a root
+and the elements of these rules, and says that this is the reading of the tool.
+The JSON report and the SARIF run properties list the names of such models in
+`systemJudgedByModel`; the key is absent if there is none.
+
+## Spec options
+
+| Key of `spec` | Effect |
+| --- | --- |
+| `kinds` | which root packages are the `system`; see [Kinds](#kinds) |
+| `required_kinds` | kinds, such as `[ai_model, dataset]`, that an SBOM must have a component of: a rule about one is `missing` if there is none. An active rule must be about each kind alone. `component` and `system` are errors: their rules are `missing` without one anyway |
+| `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report states it as an advisory, followed by the elements of the rules that are not checked |
 
 ## Sub-rules
 

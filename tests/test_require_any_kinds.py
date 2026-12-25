@@ -7,9 +7,13 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+
+from ntia_conformance_checker import RuleBasedChecker
+from ntia_conformance_checker.spec import SpecKind
 
 from .test_spdx3_probe_extensions import (
     INTENDED,
@@ -29,6 +33,7 @@ from .test_spdx3_probes import (
     _failing,
     _link,
     _set,
+    _spec,
 )
 
 if TYPE_CHECKING:
@@ -44,6 +49,7 @@ _TWO_MODELS = [
     _add("ai_AIPackage", "other", **_MODEL),
     _link("app", "contains", "other"),
 ]
+_dataset_root = _set("sbom", rootElement=[BASE + "dataset"])
 _two_systems = _set("sbom", rootElement=[BASE + "app", BASE + "dataset"])
 
 
@@ -117,3 +123,38 @@ def test_require_any_of_several_kinds_that_do_not_apply(tmp_path: Path) -> None:
     assert checker.rule_results()[RULE_ID].outcome == "not-applicable"
     (entry,) = checker.output_json()["conformanceMessages"]
     assert entry["message"].endswith("that they are about: ai_model, dataset.")
+
+
+def test_rule_that_a_model_meets_without_a_system(tmp_path: Path) -> None:
+    """A rule about the system or the models is met by a model, so no report
+    says that it could not be met without a system."""
+    types = {"types": ("software_Package",), "not_types": ("dataset_DatasetPackage",)}
+    edits = [_dataset_root, _link("dataset", "contains", "model")]
+    file = _check(
+        tmp_path, "any", SYSTEM_OR_MODEL, *edits, _set("model", comment="x")
+    ).file
+    spec = replace(
+        _spec(tmp_path, "any", SYSTEM_OR_MODEL),
+        kinds=(SpecKind(name="system", root=True, **types),),
+    )
+    checker = RuleBasedChecker(file, compliance=spec, sbom_spec="spdx3")
+    assert checker.rule_results()[RULE_ID].outcome == "present"
+    assert not checker.conformance_messages
+
+
+def test_rule_about_a_system_that_is_left_out(tmp_path: Path) -> None:
+    """Without a system to ask it of, and without a model, the rule is not
+    checked, or missing if the spec requires a model."""
+    types = {"types": ("software_Package",), "not_types": ("dataset_DatasetPackage",)}
+    edits = [_dataset_root, *APPLICATION]
+    file = _check(tmp_path, "any", SYSTEM_OR_MODEL, *edits).file
+    spec = replace(
+        _spec(tmp_path, "any", SYSTEM_OR_MODEL),
+        kinds=(SpecKind(name="system", root=True, **types),),
+    )
+    for required, outcome in (((), "not-checked"), (("ai_model",), "missing")):
+        checker = RuleBasedChecker(
+            file, compliance=replace(spec, required_kinds=required), sbom_spec="spdx3"
+        )
+        assert checker.rule_results()[RULE_ID].outcome == outcome
+        assert not checker.compliant

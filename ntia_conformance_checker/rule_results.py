@@ -3,7 +3,7 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""How the result of a rule follows from other results."""
+"""How the result of a rule follows from other results, or from having no system."""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ from typing import TYPE_CHECKING
 from .model import Finding, Outcome, RuleResult
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
-    from .spec import Aggregation
+    from .spec import Aggregation, SpecKind
 
 # Outcomes of sub-rules that do not count for a roll-up, strongest first.
 _UNCOUNTED: tuple[Outcome, ...] = ("not-applicable", "out-of-scope", "not-checked")
@@ -67,3 +67,26 @@ def roll_up_result(
         outcome="missing" if findings else "present",
         findings=findings,
     )
+
+
+def no_system_note(kinds: Iterable[SpecKind]) -> str:
+    """
+    Say why an SBOM has no system, also called the primary component.
+
+    Args:
+        kinds: The kinds that the spec defines (:attr:`~.spec.Spec.kinds`).
+
+    Returns:
+        str: That no root is a package, or which root the spec reads as the
+            system, if it says so.
+    """
+    defined = next((kind for kind in kinds if kind.name == "system"), None)
+    if defined is None:
+        return "No root element of the SBOM is a package."
+    note = (
+        "The SBOM states no system: a system is a root element of type "
+        f"{' or '.join(defined.types)}, or of a subclass"
+    )
+    if defined.not_types:
+        note += f", but not of type {' or '.join(defined.not_types)}"
+    return f"{note}."

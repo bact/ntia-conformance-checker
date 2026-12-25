@@ -8,11 +8,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from ntia_conformance_checker import RuleBasedChecker
+from ntia_conformance_checker.spec import SpecKind
 from ntia_conformance_checker.spec_loader import SpecLoadError
 
 from .test_spdx3_probe_extensions import _any
@@ -49,6 +51,14 @@ _TWO_MODELS = [
 ]
 NOT_KNOWN = 'stated as not known ("no assertion")'
 IMPORTED_ONLY = "given only by an element that the SBOM imports"
+NO_DATASET = (
+    SpecKind(
+        name="system",
+        root=True,
+        types=("software_Package",),
+        not_types=("dataset_DatasetPackage",),
+    ),
+)
 _NAMES = {"app": "App", "model": "Model", "other": "B"}
 
 
@@ -73,11 +83,12 @@ def _accepting(  # pylint: disable=too-many-arguments
     accept: tuple[Acceptance, ...],
     *edits: Edit,
     probe: str = "any",
+    kinds: tuple[SpecKind, ...] = (),
 ) -> RuleBasedChecker:
     """Check the AI fixture, with edits, against a rule that accepts something."""
     file = _check(tmp_path, probe, params, *edits).file
     keys = f"accept_with_advisory: [{', '.join(accept)}]"
-    spec = _spec(tmp_path, probe, params, keys=keys)
+    spec = replace(_spec(tmp_path, probe, params, keys=keys), kinds=kinds)
     return RuleBasedChecker(file, compliance=spec, sbom_spec="spdx3")
 
 
@@ -161,6 +172,20 @@ def test_component_of_two_kinds_is_accepted_or_missing(tmp_path: Path) -> None:
     assert not any(NOT_KNOWN in m for m in _messages(checker))
 
 
+def test_acceptance_with_a_defined_system(tmp_path: Path) -> None:
+    """A root that the spec does not read as the system is in no message."""
+    roots = _set("sbom", rootElement=[BASE + "app", BASE + "dataset"])
+    edits = [_no_suppliers, roots, *_supplied(app="agent", dataset="imported")]
+    params = "kind: system, relationships: [availableFrom]"
+    for kinds, advised in (((), True), (NO_DATASET, False)):
+        checker = _accepting(
+            tmp_path, params, BOTH, *edits, probe="relationship", kinds=kinds
+        )
+        assert not _failing(checker)
+        found = [m for m in _messages(checker) if IMPORTED_ONLY in m]
+        assert [m.endswith(": TrainingData.") for m in found] == [True] * advised
+
+
 _ATTRIBUTES = _any(
     "component_attribute attribute: supplier",
     "component_attribute attribute: version, kind: system",
@@ -220,3 +245,20 @@ def test_loader_rejects_with_several_kinds(tmp_path: Path) -> None:
         _spec(tmp_path, "any", nested)
     with pytest.raises(SpecLoadError, match="needs a probe of SPDX 3 properties"):
         _spec(tmp_path, "any", _ATTRIBUTES, keys=accept)
+
+
+def test_shared_list_of_a_system_that_is_left_out(tmp_path: Path) -> None:
+    """If the only root is not a system, the list of components without an
+    attribute of the system is empty, as the rule is not checked, and a message
+    says so."""
+    spec = _spec(tmp_path, "component_attribute", "attribute: supplier, kind: system")
+    edits = [_set("sbom", rootElement=[BASE + "dataset"])]
+    file = _check(tmp_path, "any", SUPPLIER, _no_suppliers, *edits).file
+    for spec_kinds, outcome in (((), "missing"), (NO_DATASET, "not-checked")):
+        checker = RuleBasedChecker(
+            file, compliance=replace(spec, kinds=spec_kinds), sbom_spec="spdx3"
+        )
+        assert checker.rule_results()[RULE_ID].outcome == outcome
+        assert bool(checker.components_without_suppliers) is (outcome == "missing")
+        advised = any(f"were not checked: {RULE_ID}" in m for m in _messages(checker))
+        assert advised is (outcome == "not-checked")

@@ -740,6 +740,8 @@ def report_sarif(
         results += _document_results(checker, sbom_file)
     if spec is not None:
         properties["maturityTarget"] = checker.maturity
+        if checker.system_judged_by_model:
+            properties["systemJudgedByModel"] = checker.system_judged_by_model
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
         for rule in spec.emitted_rules():
             result = outcomes[spec.rule_id(rule)]

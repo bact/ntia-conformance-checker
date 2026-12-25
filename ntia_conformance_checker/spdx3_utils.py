@@ -19,7 +19,7 @@ from spdx_tools.spdx.validation.validation_message import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Sequence
 
 
 _LICENSING = "https://spdx.org/rdf/3.0.1/terms/Licensing/"
@@ -87,7 +87,8 @@ SPDX3_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
 #: classes: Software/Classes/Package, AI/Classes/AIPackage and
 #: Dataset/Classes/DatasetPackage. The last two are subclasses of the first.
 #: ``ai_model`` leaves out an AIPackage that is an ``application`` and not also
-#: a ``model``; ``system`` is a package that the SBOM has as a root element.
+#: a ``model``; ``system`` is a package that the SBOM has as a root element,
+#: of the types that a spec gives (:attr:`~.spec.Spec.kinds`) if it does.
 SPDX3_KIND_CLASSES: dict[str, tuple[type[spdx3.software_Package], ...]] = {
     "component": (spdx3.software_Package,),
     "ai_model": (spdx3.ai_AIPackage,),
@@ -160,6 +161,35 @@ def get_spdx3_element_types() -> dict[str, type[spdx3.Element]]:
         for name, cls in spdx3.SHACLObject.CLASSES.items()
         if issubclass(cls, spdx3.Element) and "://" not in name
     }
+
+
+def check_spdx3_not_types(types: Sequence[str], not_types: Sequence[object]) -> None:
+    """
+    Check the types that a pattern of element types leaves out.
+
+    Args:
+        types: Type names as in SPDX 3 JSON, of elements; a subclass counts.
+        not_types: The names of the subclasses that do not count.
+
+    Raises:
+        ValueError: If one of ``not_types`` is not the type of an SPDX 3
+            element, is one of ``types``, or is not a subclass of one of them.
+    """
+    classes = get_spdx3_element_types()
+    unknown = [n for n in not_types if not isinstance(n, str) or n not in classes]
+    if unknown:
+        raise ValueError(f"not_types has unknown SPDX 3 names: {unknown!r}")
+    bases = tuple(classes[name] for name in types)
+    stray = [
+        name
+        for name in map(str, not_types)
+        if name in types or not issubclass(classes[name], bases)
+    ]
+    if stray:
+        raise ValueError(
+            f"not_types must be subclasses of one of the types {list(types)!r}; "
+            f"got {stray!r}"
+        )
 
 
 def _accepts(obj: spdx3.SHACLObject, prop: str, value: object) -> bool:
