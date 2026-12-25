@@ -9,7 +9,7 @@
 # Federal Office for Information Security (BSI), 2025-08-20.
 # Source: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
 #
-# The registry skips this file: `--comply bsi` is `BSIChecker`. Each rule here
+# The registry skips this file: `--comply bsi` is `BSIChecker`. Each rule with a probe
 # gives the result of the row of `BSIChecker` that its `competency_question` names,
 # but for the exceptions in tests/test_bsi_rules.py. The other rows have no rule.
 #
@@ -288,7 +288,8 @@ rules:
 
   # Table 5 "Source code URI"; Table 11: an artifact of purpose `source` that
   # `generates` the component has an `externalRef` of type `sourceArtifact`. `vcs`
-  # counts too, as Table 5 names the repository.
+  # counts too, as Table 5 names the repository. Asked of every component, also a
+  # logical one, as §3.2.2 does not leave it out.
   - number: 11
     slug: bsi-component-source-uri-missing
     spec_category: component-data-field

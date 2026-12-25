@@ -133,7 +133,8 @@ probe:
 | `url` | starts with `http://` or `https://` |
 
 Each type must be one that `properties` asks for, as `externalIdentifier/type` or
-`externalRef/type`. Types that are not listed can have any text that counts.
+`externalRef/type`. Types that are not listed can have any text that counts. A type
+that both have, such as `other`, has one form for both.
 
 A name that every element, relationship or creation information has is an error,
 also at the end of a path, as asking for it checks nothing: `spdxId`, `type`,
@@ -444,10 +445,10 @@ spec:
   subclass, is not the system.
 - `root`: `true`, as the system is a root element of the SBOM. It tells a kind
   that is a root from one that is any element of the types.
-- `component`, `ai_model` and `dataset` cannot be defined. `kinds` is only for a
+- `component`, `ai_model` and `dataset` cannot be defined, and `system` must have
+  `root: true`. `kinds` is only for a
   spec for SPDX 3 alone, as the names are those of SPDX 3.
-  Anything else, a `root` that is missing, `false` or not a boolean included, is an
-  error when the file is loaded.
+  Anything else is an error when the file is loaded.
 - Without `kinds`, every root package is the system.
 - If no root is the system, the rules about it are `missing`, and the finding says
   what a system is. So does one advisory in every report, unless the only such
@@ -511,7 +512,8 @@ The name is in lowercase letters, digits and `_`, and is not `component`,
 
 - `others_advisory` (optional): a text, not blank. If a component that is checked is
   not of the kind, every report has an advisory with the text and the names of these
-  components: `Advisory: <text>: <names>`. It needs an evaluated rule about the kind.
+  components: `Advisory: <text>: <names>`. It needs an active rule
+  about the kind, also if that rule is `not-applicable`.
 
 A probe that reads SPDX 3 properties or relationships takes the name as its `kind`;
 `require_component_attribute` does not. As for `system`, its property names are

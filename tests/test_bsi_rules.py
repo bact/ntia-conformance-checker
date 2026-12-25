@@ -205,6 +205,17 @@ def _add(type_: str, ident: str, **properties: Any) -> Edit:
     return lambda graph: graph.append({**element, **properties})
 
 
+def _inside(relationship: str, end: str, name: str) -> Edit:
+    """Move an element to an end of a relationship."""
+
+    def edit(graph: Graph) -> None:
+        element = _get(graph, name)
+        graph.remove(element)
+        _get(graph, relationship)[end] = [element] if end == "to" else element
+
+    return edit
+
+
 def _add_second(graph: Graph) -> None:
     """Add a root component that states only its name."""
     _add("software_Package", "package-02", name="second")(graph)
@@ -271,6 +282,18 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
         f"filename {name}": (_set("file-01", name=name), set())
         for name in ("NoAssertionElement", NO_ASSERTION, "NOASSERTION", "NONE")
     },
+    # An element that is written inside a relationship
+    "license inside": (_inside("rel-02", "to", "license-01"), set()),
+    "file inside": (_inside("rel-01", "to", "file-01"), set()),
+    "source inside": (_inside("rel-04", "from", "source-01"), set()),
+    "SBOM inside": (
+        _all(
+            _add("software_Sbom", "sbom-02"),
+            _ref("sbom-02", "buildMeta", "urn:x"),
+            _inside("rel-06", "from", "sbom-02"),
+        ),
+        set(),
+    ),
     "no creator": (_set("package-01", originatedBy=None), {"COMP-001"}),
     "undefined creator": (_drop("person-01"), {"COMP-001"}),
     "supplier is no creator": (
