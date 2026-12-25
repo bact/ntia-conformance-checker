@@ -192,7 +192,8 @@ class Spdx3Adapter(SbomAdapter):
 
         Each ``Bom`` that is a root of the document is an SBOM (SPDX 3.0.1
         Core/Classes/Bom; an ``Sbom`` is one). What it does not say, the
-        document that holds it can say for it.
+        document that holds it can say for it. A root that the file does not
+        define, such as an imported one, is skipped, as in :meth:`get_sbom_types`.
 
         Args:
             test: Takes the ``Bom`` or the ``SpdxDocument``.

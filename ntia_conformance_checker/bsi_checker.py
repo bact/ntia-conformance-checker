@@ -81,7 +81,7 @@ def _is_accepted_spdx_version(spec_version: str | None) -> bool:
     return tuple(int(part) for part in match.groups()) >= _MIN_SPDX_VERSION
 
 
-# pylint: disable=too-many-instance-attributes
+# pylint: disable=too-many-instance-attributes,too-many-public-methods
 class BSIChecker(BaseChecker):
     """
     BSI Minimum Elements check according to BSI TR-03183-2 v2.1.0.
@@ -392,6 +392,36 @@ class BSIChecker(BaseChecker):
                 return True
 
         return False
+
+    def check_doc_version(self) -> bool:
+        """Check if the document states a specification version."""
+        return self._document_states("specVersion", super().check_doc_version())
+
+    def check_author(self) -> bool:
+        """Check if the document names any creator."""
+        return self._document_states("createdBy", super().check_author())
+
+    def check_timestamp(self) -> bool:
+        """Check if the document has a creation timestamp."""
+        return self._document_states("created", super().check_timestamp())
+
+    def _document_states(self, name: str, on_spdx2: bool) -> bool:
+        """
+        Check if the creation information of the document itself has a value.
+
+        The checks of this class read the document only, not its root SBOMs.
+
+        Args:
+            name: A property of the SPDX 3 ``CreationInfo``.
+            on_spdx2: The result on SPDX 2.
+
+        Returns:
+            bool: True if it has a value.
+        """
+        if not isinstance(self.doc, spdx3.SHACLObjectSet):
+            return on_spdx2
+        document = getattr(self, "_BaseChecker__spdx3_doc", None)
+        return bool(getattr(getattr(document, "creationInfo", None), name, None))
 
     def check_doc_creator(self) -> bool:
         """

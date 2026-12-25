@@ -481,7 +481,7 @@ class BaseChecker(ABC):
         return self.adapter.document_declares(properties)
 
     def check_doc_version(self) -> bool:
-        """Check if the document's specification version exists."""
+        """Check if the SBOM states its specification version."""
         return self.adapter.check_doc_version()
 
     def check_author(self) -> bool:

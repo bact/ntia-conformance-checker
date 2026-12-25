@@ -363,24 +363,35 @@ def _document_level(checker: BaseChecker, rule_id: str, text: str) -> str:
 
 
 def _document_results(
-    checker: BaseChecker, sbom_file: _SbomFile
+    checker: BaseChecker, spec: Spec | None, sbom_file: _SbomFile
 ) -> list[dict[str, Any]]:
     """
     Report the problems that do not depend on the rules of a standard.
 
+    The advisory of the standard is on every SBOM and is no problem of it, so its
+    kind is ``informational`` and its level ``none`` (§3.27.9 "kind property",
+    §3.27.10 "level property").
+
     Args:
         checker: The checker of a parsed SBOM.
+        spec: The standard that the checker evaluates, if it is rule-based.
         sbom_file: How the log refers to the SBOM file.
 
     Returns:
         list[dict[str, Any]]: One result per problem, sorted, as problems may
             come from unordered collections.
     """
+    remark = f"Advisory: {spec.advisory}" if spec and spec.advisory else None
+
+    def severity(rule_id: str, text: str) -> dict[str, str]:
+        if remark and text.startswith(remark):
+            return {"kind": "informational", "level": "none"}
+        return {"kind": "fail", "level": _document_level(checker, rule_id, text)}
+
     return [
         {
             "ruleId": rule_id,
-            "kind": "fail",
-            "level": _document_level(checker, rule_id, text),
+            **severity(rule_id, text),
             "message": _message(sbom_file.hide_absolute(text)),
             "locations": _locations(sbom_file, element_id, kind),
         }
@@ -694,7 +705,7 @@ def report_sarif(
         run["artifacts"] = [_artifact(checker, sbom_file, embed_sbom)]
         run["originalUriBaseIds"] = sbom_file.base_ids
     if checker.doc:
-        results += _document_results(checker, sbom_file)
+        results += _document_results(checker, spec, sbom_file)
     if spec is not None:
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}

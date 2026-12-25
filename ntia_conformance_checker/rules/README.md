@@ -27,7 +27,7 @@ type or relationship type is an error when the file is loaded.
 | `require_document_attribute` | the document has the element `attribute`; for `author`, `agent_types` (optional) says which authors count (see below) |
 | `require_property` | every component of `kind` has at least one of `properties`, itself or on an element that it has a relationship in `via` (optional) to; blank and no-assertion values do not count |
 | `require_relationship` | every component of `kind` is the `from` end, or the `to` end with `direction: to`, of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `relationship_has` and `target` (optional) say what the relationship and the other end must be |
-| `require_document_property` | the document, or every `Bom` (such as an `Sbom`) that is a root of it, has at least one of `properties`, itself or in its creation information |
+| `require_document_property` | the document, or every `Bom` (such as an `Sbom`) that is a root of it, has at least one of `properties`, itself or in its creation information; a root that the SBOM does not define is skipped |
 | `require_any` | every component, or the document, passes at least one of `probes`; if they are about several kinds, every component of one of the kinds |
 
 `agent_types: [Person, Organization]`, or one of the two, with the `attribute`
@@ -344,7 +344,7 @@ checked on none has `status: catalogue-only` and no probe instead.
 
 | Key of `spec` | Effect |
 | --- | --- |
-| `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report states it as an advisory, followed by the elements of the rules that are not checked |
+| `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report of an SBOM that can be parsed states it as an advisory, followed by the elements of the rules that are not checked |
 
 ## Provisions
 

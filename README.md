@@ -115,6 +115,8 @@ on SPDX 2:
   Core/Vocabularies/RelationshipType). For `ntia` only, `originatedBy` counts as
   `suppliedBy` does: "Supplier refers to the originator or manufacturer of the
   software component" (NTIA 2021 IV. Minimum Elements > Data Fields).
+- The author, the timestamp and, for `cisa2026`, the format version and the tool are
+  those of the document, or of every `Bom` (such as an `Sbom`) that is a root of it.
 - Author: one `createdBy` must be an agent that the SBOM defines, with a name
   that is not blank or `NOASSERTION`, or one that it imports. A tool
   (`createdUsing`) does not count, nor, for `fsct3`, a `SoftwareAgent` (FSCT 3rd

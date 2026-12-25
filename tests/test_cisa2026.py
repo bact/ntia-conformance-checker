@@ -147,8 +147,11 @@ def test_conformant(sbom_spec: str) -> None:
     assert not checker.validation_messages
     (message,) = _messages(checker)
     assert message.endswith(NOT_CHECKED_NOTE[sbom_spec])
-    for report in (checker.output_html(), json.dumps(checker.output_sarif())):
-        assert NOT_CHECKED_NOTE[sbom_spec] in report
+    assert NOT_CHECKED_NOTE[sbom_spec] in checker.output_html()
+    results = checker.output_sarif()["runs"][0]["results"]
+    (remark,) = [r for r in results if r["message"]["text"] == message]
+    assert (remark["kind"], remark["level"]) == ("informational", "none")
+    assert "fail" not in {r["kind"] for r in results}
     assert _rules(checker, "not-checked") == NOT_CHECKED[sbom_spec]
     assert len(_rules(checker, "present")) == 17 - len(NOT_CHECKED[sbom_spec])
     assert len(checker.table_elements) == len(_rules(checker, "present"))
@@ -545,7 +548,7 @@ def test_unparsed(tmp_path: Path, sbom_spec: str) -> None:
     path = tmp_path / "sbom.json"
     path.write_text("{}", encoding="utf-8")
     checker = _check(path, sbom_spec)
-    assert not checker.compliant
+    assert not checker.compliant and not checker.conformance_messages
     assert _rules(checker, "not-checked") == NOT_CHECKED[sbom_spec]
     assert len(_rules(checker, "missing")) == 17 - len(NOT_CHECKED[sbom_spec])
 

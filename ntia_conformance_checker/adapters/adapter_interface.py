@@ -107,7 +107,7 @@ class SbomAdapter(ABC):
         """Retrieve the document's specification version."""
 
     def check_doc_version(self) -> bool:
-        """Check if the document's specification version exists."""
+        """Check if the SBOM states its specification version."""
         return bool(self.get_doc_spec_version())
 
     @abstractmethod
