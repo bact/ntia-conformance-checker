@@ -74,6 +74,10 @@ class CheckerProtocol(Protocol):
         """See :meth:`.SbomAdapter.document_declares`."""
         raise NotImplementedError
 
+    def get_doc_spec_version(self) -> str | None:
+        """See :meth:`.SbomAdapter.get_doc_spec_version`."""
+        raise NotImplementedError
+
 
 ProbeFn = Callable[..., Iterable["Finding"]]
 ParamsCheck = Callable[[Mapping[str, object]], None]

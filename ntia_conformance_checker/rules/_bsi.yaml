@@ -1,0 +1,275 @@
+# SPDX-FileContributor: Arthit Suriyawongkul
+# SPDX-FileCopyrightText: 2026-present SPDX contributors
+# SPDX-FileType: SOURCE
+# SPDX-License-Identifier: Apache-2.0
+#
+# Rules derived from
+# Technical Guideline TR-03183: Cyber Resilience Requirements for Manufacturers
+# and Products, Part 2: Software Bill of Materials (SBOM), version 2.1.0,
+# Federal Office for Information Security (BSI), 2025-08-20.
+# Source: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
+#
+# The registry skips this file: `--comply bsi` is `BSIChecker`. Each rule here
+# gives the result of the row of `BSIChecker` that its `competency_question` names,
+# but for the exceptions in tests/test_bsi_rules.py. The other rows have no rule.
+#
+# "§" and "Table" are those of BSI TR-03183-2 v2.1.0. Rule ids and slugs follow the
+# BOM vocabulary 0.9.0-rc1, https://w3id.org/bom/req/bsi2025/.
+#
+# Provision. "MUST" (§4, §5.2.2) is a `requirement` and "MAY" (§5.2.5) a
+# `permission`, by the words of §2. "MUST additionally be provided, if it exists"
+# (§5.2.4) is a `recommendation`: an SBOM does not show that information exists and
+# was left out, so its absence is no proof of a failure.
+#
+# The mapping to SPDX 3 is that of §8.2, Tables 9, 11 and 12.
+
+spec:
+  id: bsi
+  rule_prefix: BOM-BSI2025
+  title: BSI TR-03183-2 v2.1.0
+  uri: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
+  sbom_specs: [spdx3]            # §4: SPDX 3.0.1 or higher
+  taxonomies:
+    category: bsi-sbom-requirements
+    clause: bsi-clauses
+
+categories:
+  - id: sbom-format
+    code: FMT
+    title: SBOM formats
+    description: The format of the SBOM, its version and its validity (§4).
+  - id: component-data-field
+    code: COMP
+    title: Data fields for each component
+    description: Required, additional and optional data fields (§5.2.2, §5.2.4, §5.2.5, §3.2.5).
+
+rules:
+  # ---- SBOM formats (§4) -----------------------------------------------
+
+  # "System Package Data Exchange (SPDX), version 3.0.1 or higher". The probe
+  # compares only the numbers, so a version such as 3.1.0-dev passes, though "Only
+  # officially released versions of these specifications MUST be used".
+  - number: 1
+    slug: bsi-sbom-data-format-missing
+    spec_category: sbom-format
+    spec_clause_number: "4"
+    spec_clause_name: SBOM formats
+    element_description: SBOM format
+    competency_question: SBOM Format (SPDX 3.0.1 or higher)
+    warning: An SBOM must be in SPDX version 3.0.1 or higher.
+    probe:
+      name: require_spec_version
+      params: { minimum: "3.0.1" }
+
+  # "a valid SBOM according to one of the following specifications". Not a probe: a
+  # document with SPDX validation messages is not conformant in any rule-based
+  # checker (`RuleBasedChecker.check_compliance`).
+  - number: 2
+    slug: bsi-sbom-format-validity-missing
+    spec_category: sbom-format
+    spec_clause_number: "4"
+    spec_clause_name: SBOM formats
+    element_description: validity of the SBOM
+    competency_question: SBOM Validity
+    warning: An SBOM must be valid by the specification of its format.
+    status: catalogue-only
+
+  # ---- Required data fields for each component (§5.2.2 Table 3) --------
+
+  # Table 3 "Component name"; SPDX 3.0.1 Core/Properties/name. "If no name is
+  # assigned this MUST be the actual filename", in the same property.
+  - number: 2
+    slug: bsi-component-name-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_id: name
+    element_description: component name
+    competency_question: Component Names
+    warning: An SBOM component must have a name.
+    probe:
+      name: require_component_attribute
+      params: { attribute: name }
+    json_key: componentNames
+
+  # Table 3 "Component version"; SPDX 3.0.1 Software/Properties/packageVersion. The
+  # form of the version is not checked.
+  - number: 3
+    slug: bsi-component-version-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_id: version
+    element_description: component version
+    competency_question: Component Versions
+    warning: An SBOM component must have a version.
+    probe:
+      name: require_component_attribute
+      params: { attribute: version }
+    json_key: componentVersions
+
+  # Table 3 "Distribution licences"; Table 9: `hasConcludedLicense` to a
+  # `simplelicensing_LicenseExpression`. A licence text "MUST NOT be used as a
+  # substitute for a licence identifier" (§6.1 1). Whether the expression has
+  # identifiers as §6.1 asks is not checked.
+  - number: 6
+    slug: bsi-component-distribution-license-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: distribution licences
+    competency_question: Distribution Licenses
+    warning: An SBOM component must have its distribution licences.
+    probe:
+      name: require_relationship
+      params:
+        kind: component
+        relationships: [hasConcludedLicense]
+        target: { types: [simplelicensing_LicenseExpression] }
+
+  # Table 3 "Executable property" and "Archive property". Not checked: Table 9 says
+  # "do not add it" for a component that is not executable, or not an archive, so a
+  # missing purpose does not tell "no" from "not stated".
+  - number: 8
+    slug: bsi-component-executable-prop-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: executable property
+    competency_question: Executable Properties
+    warning: An SBOM component must state whether it is executable.
+    status: catalogue-only
+
+  - number: 9
+    slug: bsi-component-archive-prop-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: archive property
+    competency_question: Archive Properties
+    warning: An SBOM component must state whether it is an archive.
+    status: catalogue-only
+
+  # ---- Additional data fields for each component (§5.2.4 Table 5) ------
+
+  # Table 5 "Source code URI"; Table 11: an artifact of purpose `source` that
+  # `generates` the component has an `externalRef` of type `sourceArtifact`. `vcs`
+  # counts too, as Table 5 names the repository.
+  - number: 11
+    slug: bsi-component-source-uri-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.4"
+    spec_clause_name: Additional data fields for each component
+    element_description: source code URI
+    competency_question: Source Code URIs (Warning)
+    warning: An SBOM component must have the URI of its source code, if it exists.
+    provision: recommendation
+    probe:
+      name: require_relationship
+      params:
+        kind: component
+        relationships: [generates]
+        direction: to
+        target:
+          types: [software_SoftwareArtifact]
+          has_all: [software_primaryPurpose/source]
+          has: [externalRef/sourceArtifact, externalRef/vcs]
+
+  # Table 5 "Other unique identifiers"; Table 11: `externalIdentifier` of one of these
+  # types.
+  - number: 13
+    slug: bsi-component-identifier-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.4"
+    spec_clause_name: Additional data fields for each component
+    element_description: other unique identifiers
+    competency_question: Other Unique Identifiers (Warning)
+    warning: An SBOM component must have its other unique identifiers, if they exist.
+    provision: recommendation
+    probe:
+      name: require_property
+      params:
+        kind: component
+        properties:
+          - externalIdentifier/cpe22
+          - externalIdentifier/cpe23
+          - externalIdentifier/swid
+          - externalIdentifier/packageUrl
+
+  # Table 5 "Original licences"; Table 11: `hasDeclaredLicense` to a
+  # `simplelicensing_LicenseExpression`.
+  - number: 14
+    slug: bsi-component-original-license-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.4"
+    spec_clause_name: Additional data fields for each component
+    element_description: original licences
+    competency_question: Original Licenses (Warning)
+    warning: An SBOM component must have its original licences, if they exist.
+    provision: recommendation
+    probe:
+      name: require_relationship
+      params:
+        kind: component
+        relationships: [hasDeclaredLicense]
+        target: { types: [simplelicensing_LicenseExpression] }
+
+  # ---- Optional data fields for each component (§5.2.5 Table 6, §3.2.5) --
+
+  # Table 6 "Hash value of the source code of the component"; Table 12: a `sha512`
+  # `Hash` in `verifiedUsing` of the artifact of purpose `source`.
+  - number: 16
+    slug: bsi-component-source-hash
+    spec_category: component-data-field
+    spec_clause_number: "5.2.5"
+    spec_clause_name: Optional data fields for each component
+    element_description: hash value of the source code of the component
+    competency_question: Source Code Hashes (Optional)
+    warning: An SBOM component may have the hash value of its source code.
+    provision: permission
+    probe:
+      name: require_relationship
+      params:
+        kind: component
+        relationships: [generates]
+        direction: to
+        target:
+          types: [software_SoftwareArtifact]
+          has_all:
+            - software_primaryPurpose/source
+            - verifiedUsing@Hash.algorithm/sha512
+
+  # Table 6 "URL of the security.txt"; Table 12: `externalRef` of type
+  # `securityOther`.
+  - number: 17
+    slug: bsi-component-security-txt
+    spec_category: component-data-field
+    spec_clause_number: "5.2.5"
+    spec_clause_name: Optional data fields for each component
+    element_description: URL of the security.txt
+    competency_question: Security.txt URLs (Optional)
+    warning: An SBOM component may have the URL of the security.txt of its creator.
+    provision: permission
+    probe:
+      name: require_property
+      params: { kind: component, properties: [externalRef/securityOther] }
+
+  # Table 12 "References to another BOM": a `software_Sbom` that `describes` the
+  # component has an `externalRef` of type `buildMeta`. A `permission`, as "SBOMs of
+  # used components MAY be referenced" (§5.1).
+  - number: 18
+    slug: bsi-component-bom-ref
+    spec_category: component-data-field
+    spec_clause_number: "3.2.5"
+    spec_clause_name: Component referenced by another BOM (referenced component)
+    element_description: reference to another BOM
+    competency_question: BOM References (Optional)
+    warning: An SBOM component may have a reference to another BOM.
+    provision: permission
+    probe:
+      name: require_relationship
+      params:
+        kind: component
+        relationships: [describes]
+        direction: to
+        target: { types: [software_Sbom], has: [externalRef/buildMeta] }

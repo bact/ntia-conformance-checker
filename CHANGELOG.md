@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning][semver].
   not of a type (`name@Type`, `name@!Type`), and what a relationship and its other
   end must be. Unknown names, and one of the first three probes in a rule that
   would run it on SPDX 2, are errors when the file is loaded ([#NNN])
+- `require_spec_version`, a probe for rule files: the document is in a `minimum`
+  version of SPDX 3 or a higher one ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a
     probe that evaluates the rule on it instead. Every report takes its result

@@ -869,6 +869,7 @@ PROBES = [
     ("property", f"kind: component, {VERSION}"),
     ("relationship", "kind: component, relationships: [contains]"),
     ("document_property", "properties: [createdUsing]"),
+    ("spec_version", "minimum: 3.0.1"),
 ]
 
 
@@ -959,6 +960,8 @@ def test_every_checker_has_the_accessors() -> None:
             "direction must be 'from' or 'to'; got 'up'",
         ),
         ("document_property", "properties: [suppliedBy]", "'suppliedBy'"),
+        ("spec_version", "minimum: 3.0", "a version like '3.0.1'; got 3.0"),
+        ("spec_version", "minimum: 3.0.1-rc1", "got '3.0.1-rc1'"),
     ],
 )
 def test_loader_rejects_params(

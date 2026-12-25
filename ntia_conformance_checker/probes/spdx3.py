@@ -25,6 +25,7 @@ such as ``createdBy@!SoftwareAgent``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeAlias
 
@@ -76,6 +77,8 @@ _ELEMENT_KEYS = frozenset({"types", "not_types", "has", "has_all", "relationship
 
 # How many relationships a pattern can follow from the component.
 _MAX_DEPTH = 4
+
+_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 Classes: TypeAlias = "Collection[type[spdx3.SHACLObject]]"
 
@@ -480,6 +483,27 @@ def _check_document_params(params: Mapping[str, object]) -> None:
     _check_properties(params, "properties", (spdx3.SpdxDocument, spdx3.CreationInfo))
 
 
+def _check_version_params(params: Mapping[str, object]) -> None:
+    """
+    Check the params of :func:`require_spec_version`.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If ``minimum`` is not a text of three numbers with dots.
+    """
+    minimum = params.get("minimum")
+    if not isinstance(minimum, str) or not _VERSION.fullmatch(minimum):
+        raise ValueError(f"minimum must be a version like '3.0.1'; got {minimum!r}")
+
+
+def _version_numbers(version: str) -> tuple[int, ...]:
+    """Get the three numbers that a version starts with; empty if it does not."""
+    match = _VERSION.match(version)
+    return tuple(map(int, match.groups())) if match else ()
+
+
 # ---- Probes ---------------------------------------------------------------
 
 
@@ -649,3 +673,27 @@ def require_document_property(
     """
     if not checker.document_declares(properties):
         yield Finding(component_id="document")
+
+
+@probe("require_spec_version", validate=_check_version_params, spdx3_only=True)
+def require_spec_version(
+    checker: CheckerProtocol, *, minimum: str
+) -> Iterable[Finding]:
+    """Require the document to be in a version of SPDX 3, or a higher one.
+
+    The version is the ``specVersion`` of the ``SpdxDocument`` (SPDX 3.0.1
+    Core/Properties/specVersion). Only its three numbers are compared, so
+    ``3.1.0-dev`` is higher than ``3.0.1``.
+
+    Args:
+        checker: the running checker instance.
+        minimum: the lowest version that passes, e.g. ``"3.0.1"``.
+
+    Yields:
+        Finding: One for the document if its version is lower, absent or not a
+            version.
+    """
+    stated = checker.get_doc_spec_version() or ""
+    if _version_numbers(stated) < _version_numbers(minimum):
+        note = f"SPDX {minimum} or higher is required; found specVersion {stated!r}."
+        yield Finding(component_id="document", note=note)

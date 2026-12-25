@@ -28,6 +28,7 @@ type or relationship type is an error when the file is loaded.
 | `require_property` | every component of `kind` has at least one of `properties`, itself or on an element that it has a relationship in `via` (optional) to; blank and no-assertion values do not count |
 | `require_relationship` | every component of `kind` is the `from` end, or the `to` end with `direction: to`, of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `relationship_has` and `target` (optional) say what the relationship and the other end must be |
 | `require_document_property` | the document, or every `Bom` (such as an `Sbom`) that is a root of it, has at least one of `properties`, itself or in its creation information; a root that the SBOM does not define is skipped |
+| `require_spec_version` | the `specVersion` of the document is `minimum` or higher, such as `"3.0.1"`; only the three numbers are compared, so `3.1.0-dev` is higher |
 | `require_any` | every component, or the document, passes at least one of `probes`; if they are about several kinds, every component of one of the kinds |
 
 `agent_types: [Person, Organization]`, or one of the two, with the `attribute`
@@ -51,9 +52,10 @@ These read SPDX 2 only, so a rule needs an
 | `tool_name` | a creator is a `Tool` with a name (§6.8 "Creator field") |
 | `tool_version` | the name of such a `Tool` has a hyphen followed by a version like `1.0` or `v1.0`, or, at the end, by `10` or a commit hash, as in `Tool: toolidentifier-version` |
 
-`require_property`, `require_relationship` and `require_document_property` read
-SPDX 3 only, so the spec must set `sbom_specs: [spdx3]`; on SPDX 2 its rules are
-then `not-applicable`. A rule of another spec can have them in an
+`require_property`, `require_relationship`, `require_document_property` and
+`require_spec_version` read SPDX 3 only, so the spec must set
+`sbom_specs: [spdx3]`; on SPDX 2 its rules are then `not-applicable`. A rule of
+another spec can have them in an
 [override for `spdx3`](#overrides-for-an-sbom-specification), or as its `probe` if
 it has an override for `spdx2` or [`not_checked_on: [spdx2]`](#not-checked-on-an-sbom-specification).
 Anything else is an error when the file is loaded. Properties and relationship types
