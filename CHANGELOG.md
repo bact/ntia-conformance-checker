@@ -44,11 +44,16 @@ and this project adheres to [Semantic Versioning][semver].
   problems in the SBOM document; `ntia` and `fsct3` also report their rules and
   the result of each one. The SBOM is located by its path relative to the
   working directory, or by its file name if it is outside
-- Probe of the SPDX 3 properties of the document for rule files,
-  `require_document_property`, documented in
-  `ntia_conformance_checker/rules/README.md`. A rule can ask for a value that is or
-  is not of a type (`name@Type`, `name@!Type`). Unknown names, and the probe in a
-  rule that would run it on SPDX 2, are errors when the file is loaded ([#NNN])
+- Probes of SPDX 3 properties for rule files, documented in
+  `ntia_conformance_checker/rules/README.md`: `require_property`,
+  `require_document_property`, and `require_any`, which
+  passes if one of its probes does. A rule is about one kind of component
+  (`component`, `ai_model`, `dataset` or `system`) and is `not-applicable` if the
+  SBOM has none. If a `require_any` is about several kinds, any one of them can meet
+  the rule: every component of that kind must pass. A rule can ask for a value that
+  is or is not of a type (`name@Type`, `name@!Type`). Unknown
+  names, and a probe of SPDX 3 in a rule that would run it on SPDX 2, are errors
+  when the file is loaded ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a
     probe that evaluates the rule on it instead. Every report takes its result

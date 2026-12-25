@@ -73,6 +73,22 @@ SPDX3_INDIVIDUAL_ELEMENT_IRIS: frozenset[str] = (
     | _with_aliases(spdx3.Organization.NAMED_INDIVIDUALS.values())
 )
 
+#: Kinds of component that a rule can be about, each with its SPDX 3.0.1
+#: classes: Software/Classes/Package, AI/Classes/AIPackage and
+#: Dataset/Classes/DatasetPackage. The last two are subclasses of the first.
+#: ``ai_model`` leaves out an AIPackage that is an ``application`` and not also
+#: a ``model``; ``system`` is a package that the SBOM has as a root element.
+SPDX3_KIND_CLASSES: dict[str, tuple[type[spdx3.software_Package], ...]] = {
+    "component": (spdx3.software_Package,),
+    "ai_model": (spdx3.ai_AIPackage,),
+    "dataset": (spdx3.dataset_DatasetPackage,),
+    "system": (
+        spdx3.software_Package,
+        spdx3.ai_AIPackage,
+        spdx3.dataset_DatasetPackage,
+    ),
+}
+
 
 def get_spdx3_property_names(*classes: type[spdx3.SHACLObject]) -> frozenset[str]:
     """

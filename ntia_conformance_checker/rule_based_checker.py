@@ -22,7 +22,7 @@ from .base_checker import (
     BaseChecker,
 )
 from .constants import DEFAULT_SBOM_SPEC
-from .model import COMPONENT_ELEMENT_IDS, Finding, RuleResult
+from .model import Finding, RuleResult
 from .probes import check_params, lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
@@ -133,6 +133,7 @@ class RuleBasedChecker(BaseChecker):
         self.compliant = bool(self.doc) and self.check_compliance()
         self._report_empty_maturity_levels()
         self._report_uncovered_sbom_spec()
+        self._report_inapplicable_requirements()
         self._sort_components_by_provision()
         rows = [
             rule
@@ -140,10 +141,7 @@ class RuleBasedChecker(BaseChecker):
             if self._result_of(rule).outcome != "not-applicable"
         ]
         self.table_elements = [
-            (
-                rule.competency_question or self._spec.rule_id(rule),
-                self._result_of(rule).outcome == "present",
-            )
+            (self._label(rule), self._result_of(rule).outcome == "present")
             for rule in rows
         ]
         self._advisory_rows = frozenset(
@@ -233,18 +231,36 @@ class RuleBasedChecker(BaseChecker):
         Returns:
             bool: True if the document was parsed and is valid, every element
                 it refers to is defined, the spec covers its SBOM
-                specification, and no blocking rule is ``missing``.
+                specification, no blocking rule is ``missing``, and at least
+                one is checked, if there are any.
         """
+        outcomes = self._blocking_outcomes()
         return (
             bool(self.doc)
             and not self.validation_messages
             and self._all_referenced_elements_defined()
             and self._spec.covers_sbom_spec(self.sbom_spec)
-            and all(
-                self._result_of(rule).outcome != "missing"
-                for rule in self._spec.blocking_rules(self._maturity)
-            )
+            and "missing" not in outcomes
+            and not self._no_requirement_checked()
         )
+
+    def _blocking_outcomes(self) -> set[str]:
+        """
+        Get the outcomes of the rules that affect the verdict.
+
+        Returns:
+            set[str]: The outcomes; empty if there is no such rule.
+        """
+        return {
+            self._result_of(rule).outcome
+            for rule in self._spec.blocking_rules(self._maturity)
+        }
+
+    def _no_requirement_checked(self) -> bool:
+        """Check if the spec has rules that affect the verdict, but none was
+        evaluated on this SBOM."""
+        outcomes = self._blocking_outcomes()
+        return outcomes == {"not-applicable"}
 
     def _maturity_label(self) -> str:
         """
@@ -256,35 +272,6 @@ class RuleBasedChecker(BaseChecker):
         if not self._maturity:
             return ""
         return f"{self._maturity} ({self._spec.maturity(self._maturity).id})"
-
-    def _sort_components_by_provision(self) -> None:
-        """
-        Tell components without required information from the others.
-
-        Information is required if a rule with the ``requirement`` provision is
-        about it. That of the other rules leaves ``all_components_without_info``
-        for ``components_without_advisory_info`` if a rule recommends it, and is
-        in neither list if the rules only permit it.
-        """
-        names = {
-            provision: set(
-                self._element_names(
-                    rule
-                    for rule in self._reported_rules()
-                    if rule.provision == provision
-                )
-            )
-            for provision in get_args(Provision)
-        }
-        recommended = names["recommendation"] - names["requirement"]
-        permitted = names["permission"] - names["requirement"]
-        entries = self.all_components_without_info
-        self.all_components_without_info = [
-            entry for entry in entries if entry[0] not in recommended | permitted
-        ]
-        self.components_without_advisory_info = [
-            entry for entry in entries if entry[0] in recommended
-        ]
 
     def _check_rule_ids(self) -> None:
         """
@@ -365,6 +352,97 @@ class RuleBasedChecker(BaseChecker):
             )
         )
 
+    def _report_inapplicable_requirements(self) -> None:
+        """Say why an SBOM fails if no requirement applies to its components."""
+        covered = self._spec.covers_sbom_spec(self.sbom_spec)
+        if not covered or not self._no_requirement_checked():
+            return
+        rules = self._spec.blocking_rules(self._maturity)
+        kinds = sorted({k for rule in rules for k in self._spec.component_kinds(rule)})
+        self._conformance_messages.append(
+            ValidationMessage(
+                f"No requirement of {self._spec.id!r} applies to this SBOM: it has "
+                f"no component of the kinds that they are about: {', '.join(kinds)}.",
+                ValidationContext(),
+            )
+        )
+
+    def _sort_components_by_provision(self) -> None:
+        """
+        Tell components without required information from the others.
+
+        Information is required if a rule with the ``requirement`` provision is
+        about it. That of the other rules leaves ``all_components_without_info``
+        for ``components_without_advisory_info`` if a rule recommends it, and is
+        in neither list if the rules only permit it. What the rules about one
+        kind of component found is added to either list.
+        """
+        names = {
+            provision: set(
+                self._element_names(
+                    rule
+                    for rule in self._reported_rules()
+                    if rule.provision == provision
+                )
+            )
+            for provision in get_args(Provision)
+        }
+        recommended = names["recommendation"] - names["requirement"]
+        permitted = names["permission"] - names["requirement"]
+        entries = self.all_components_without_info
+        self.all_components_without_info = [
+            *(entry for entry in entries if entry[0] not in recommended | permitted),
+            *self._components_missing_by_kind("requirement"),
+        ]
+        self.components_without_advisory_info.extend(
+            [
+                *(entry for entry in entries if entry[0] in recommended),
+                *self._components_missing_by_kind("recommendation"),
+            ]
+        )
+
+    def _components_missing_by_kind(
+        self, provision: Provision
+    ) -> list[tuple[str, list[tuple[str, str]]]]:
+        """
+        Get what the failing rules about one kind of component found.
+
+        Args:
+            provision: The provision of the rules to include.
+
+        Returns:
+            list[tuple[str, list[tuple[str, str]]]]: For each such rule, its
+                label and the (name, SPDX ID) of each component; the note of a
+                finding, or else the ID, stands in for a missing name. Empty if
+                no component was evaluated, which the reports state themselves.
+        """
+        if not self.components_evaluated:
+            return []
+        entries = [
+            (
+                self._label(rule),
+                [
+                    (f.component_name or f.note or f.component_id, f.component_id)
+                    for f in self._result_of(rule).findings
+                ],
+            )
+            for rule in self._reported_rules()
+            if rule.component_kinds and rule.provision == provision
+        ]
+        return [(label, components) for label, components in entries if components]
+
+    def _label(self, rule: SpecRule) -> str:
+        """
+        Get the label of a rule in the text and HTML reports.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            str: Its competency question, or its id if it has none.
+        """
+        return rule.competency_question or self._spec.rule_id(rule)
+
     def _report_empty_maturity_levels(self) -> None:
         """
         Add an advisory message if the chosen level adds no rule.
@@ -400,18 +478,24 @@ class RuleBasedChecker(BaseChecker):
 
     def _element_names(self, rules: Iterable[SpecRule]) -> list[str]:
         """
-        Get the ``MIN_ELEMENTS`` names of the elements of some rules.
+        Get the ``MIN_ELEMENTS`` names of the elements that rules check.
 
         Args:
             rules: Rules of the spec.
 
         Returns:
             list[str]: Keys of ``_COMPONENTS_WITHOUT_INFO``, in rule order.
+                Rules about one kind of component are left out, as these lists
+                are about one element of every component.
         """
         names = {
             attr: name for name, (attr, _) in self._COMPONENTS_WITHOUT_INFO.items()
         }
-        attrs = (_COMPONENT_ELEMENT_ATTRS.get(_element_id(rule), "") for rule in rules)
+        attrs = (
+            _COMPONENT_ELEMENT_ATTRS.get(_element_id(rule), "")
+            for rule in rules
+            if not rule.component_kinds
+        )
         return list(dict.fromkeys(names[attr] for attr in attrs if attr in names))
 
     def _reported_rules(self) -> list[SpecRule]:
@@ -540,13 +624,34 @@ class RuleBasedChecker(BaseChecker):
         what = rule.element_description or rule.element_id or rule.slug
         text = f"Advisory: {what} {text} ({self._spec.rule_id(rule)})"
         if ids != {"document"}:
+            components = self.adapter.get_components_of_kind("component", None)
             names = self.adapter.get_element_names()
-            only_components = ids <= self.reachable_component_ids
+            only_components = ids <= {spdx_id for _, spdx_id in components}
             text += f", for these {'components' if only_components else 'elements'}: "
             text += ", ".join(sorted(names.get(i) or i for i in ids))
         self._conformance_messages.append(
             ValidationMessage(f"{text}.", ValidationContext())
         )
+
+    def _no_component_finding(self, kind: str) -> Finding | None:
+        """
+        Explain why no component of a kind was evaluated, if that is a defect.
+
+        Args:
+            kind: A kind of component that no reachable component has.
+
+        Returns:
+            Finding | None: What is wrong, as an SBOM states a system, and
+                a component must be reachable from the root to be checked. None
+                if the SBOM has no component of the kind.
+        """
+        if kind == "system":
+            note = "No root element of the SBOM is a package."
+        elif self.adapter.get_components_of_kind(kind, reachable_ids=None):
+            note = f"No component of kind {kind!r} is reachable from the SBOM root."
+        else:
+            return None
+        return Finding(component_id="document", note=note)
 
     def _result(self, rule: SpecRule) -> RuleResult:
         """
@@ -562,6 +667,7 @@ class RuleBasedChecker(BaseChecker):
             ValueError: If the checker cannot evaluate the rule.
         """
         rule_id = self._spec.rule_id(rule)
+        kinds = rule.probe.component_kinds if rule.probe else ()
         if rule.status != "active":
             return RuleResult(rule_id=rule_id, outcome="not-checked")
         if rule.maturity > self._maturity:
@@ -572,10 +678,18 @@ class RuleBasedChecker(BaseChecker):
             findings = (_UNPARSED,)
         elif not covered:
             return RuleResult(rule_id=rule_id, outcome="not-applicable")
-        elif (
-            _element_id(rule) in COMPONENT_ELEMENT_IDS and not self.components_evaluated
-        ):
+        elif kinds and not self.components_evaluated:
             findings = (_NOT_EVALUATED,)
+        elif (
+            kinds
+            and "component" not in kinds  # A component was evaluated
+            and not any(self.has_components(kind) for kind in kinds)
+        ):
+            reasons = (self._no_component_finding(kind) for kind in kinds)
+            finding = next((reason for reason in reasons if reason), None)
+            if finding is None:
+                return RuleResult(rule_id=rule_id, outcome="not-applicable")
+            findings = (finding,)
         return RuleResult(
             rule_id=rule_id,
             outcome="missing" if findings else "present",

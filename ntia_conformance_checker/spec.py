@@ -122,11 +122,31 @@ class ProbeRef:
     :data:`~.model.NO_ASSERTION_ELEMENT_IDS`."""
 
     @property
+    def alternatives(self) -> tuple[ProbeRef, ...]:
+        """The probes that ``require_any`` combines, or else this probe."""
+        nested = self.params.get("probes")
+        if not isinstance(nested, (list, tuple)):
+            return (self,)
+        return tuple(
+            ProbeRef(name=str(ref.get("name", "")), params=ref.get("params") or {})
+            for ref in nested
+            if isinstance(ref, dict) and isinstance(ref.get("params") or {}, dict)
+        )
+
+    @property
     def component_kinds(self) -> tuple[str, ...]:
-        """The kind of component that the probe is about: ``component`` with the
-        ``attribute`` of one; empty if it is about the document."""
-        about = str(self.params.get("attribute")) in COMPONENT_ELEMENT_IDS
-        return ("component",) if about else ()
+        """The kinds of component that the probe is about: its ``kind`` param,
+        which is ``component`` if not given with the ``attribute`` of a
+        component; empty if it is about the document.  Only ``require_any`` can
+        be about several: those of the probes that it combines, in their
+        order."""
+        if "probes" in self.params:
+            refs = [ref for ref in self.alternatives if "probes" not in ref.params]
+            return tuple(dict.fromkeys(k for ref in refs for k in ref.component_kinds))
+        if str(self.params.get("attribute")) in COMPONENT_ELEMENT_IDS:
+            return (str(self.params.get("kind", "component")),)
+        kind = self.params.get("kind")
+        return (str(kind),) if kind else ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -375,6 +395,15 @@ class SpecRule:
     """JSON output key within ``json_group``.  ``None`` means the rule is
     not emitted in JSON output."""
 
+    @property
+    def component_kinds(self) -> tuple[str, ...]:
+        """The kinds of component that the rule's probe is about; empty if it is
+        about the document, or reads an ``attribute``, whose results are in the
+        lists that every checker has. See also :meth:`Spec.component_kinds`."""
+        if self.probe is None or "attribute" in self.probe.params:
+            return ()
+        return self.probe.component_kinds
+
 
 @dataclass(frozen=True, kw_only=True)
 class Spec:
@@ -495,6 +524,19 @@ class Spec:
     def severity(self, rule: SpecRule) -> Severity:
         """The rule's severity, from its provision (emitted as SARIF ``level``)."""
         return _PROVISION_TO_SEVERITY[rule.provision]
+
+    def component_kinds(self, rule: SpecRule) -> tuple[str, ...]:
+        """
+        Get the kinds of component that a rule is about.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            tuple[str, ...]: The :attr:`ProbeRef.component_kinds` of the
+                rule's probe. Sorted; empty if the rule is about the document.
+        """
+        return tuple(sorted(rule.probe.component_kinds)) if rule.probe else ()
 
     # -- Maturity levels --------------------------------------------------
 

@@ -405,6 +405,28 @@ class BaseChecker(ABC):
             raise ValueError(f"Cannot evaluate document element {element_id!r}")
         return bool(getattr(self, attr))
 
+    def components_without_property(
+        self, kind: str, properties: Sequence[str]
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve reachable components of a kind that have none of some properties.
+
+        See :meth:`.SbomAdapter.get_components_without_properties`.
+        """
+        return self.adapter.get_components_without_properties(
+            kind, properties, self.reachable_component_ids
+        )
+
+    def has_components(self, kind: str) -> bool:
+        """
+        Check if the SBOM has a reachable component of a kind.
+
+        See :meth:`.SbomAdapter.get_components_of_kind`.
+        """
+        return bool(
+            self.adapter.get_components_of_kind(kind, self.reachable_component_ids)
+        )
+
     def document_declares(self, properties: Sequence[str]) -> bool:
         """
         Check if the document or its creation information has an SPDX 3 property.

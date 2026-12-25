@@ -157,6 +157,48 @@ class SbomAdapter(ABC):
             preferred value (name or SPDX ID) as needed.
         """
 
+    def get_components_of_kind(
+        self, kind: str, reachable_ids: set[str] | None
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve the components of a kind.
+
+        Args:
+            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`; if the SBOM
+                is SPDX 2, only ``component`` or ``system``.
+            reachable_ids: Only components with these IDs; None for any.
+
+        Returns:
+            list[tuple[str, str]]: (component_name, spdx_id) of each component.
+
+        Raises:
+            ValueError: If the SBOM specification does not tell the kind.
+        """
+        raise ValueError(_SPDX3_ONLY)
+
+    def get_components_without_properties(
+        self,
+        kind: str,
+        properties: Sequence[str],
+        reachable_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve components of a kind that have none of some SPDX 3 properties.
+
+        Args:
+            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
+            properties: SPDX 3 property names, or ``name@Type``, for a value of
+                that type.
+            reachable_ids: IDs of the components to check.
+
+        Returns:
+            list[tuple[str, str]]: (component_name, spdx_id) of each component.
+
+        Raises:
+            ValueError: If the SBOM is not SPDX 3.
+        """
+        raise ValueError(_SPDX3_ONLY)
+
     def get_element_names(self) -> dict[str, str]:
         """
         Get the names of the elements that the SBOM defines.
@@ -185,8 +227,8 @@ class SbomAdapter(ABC):
         Check if the document or its creation information has an SPDX 3 property.
 
         Args:
-            properties: SPDX 3 property names, or ``name@Type``, for a value of
-                that type.
+            properties: SPDX 3 properties, as in
+                :meth:`get_components_without_properties`.
 
         Returns:
             bool: True if at least one of the properties has a value.

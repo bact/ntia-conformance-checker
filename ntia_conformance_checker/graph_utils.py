@@ -669,6 +669,32 @@ def _reach(
     return _traverse(graph.roots, graph.traversal_edges), graph
 
 
+def get_spdx3_root_ids(
+    object_set: spdx3.SHACLObjectSet, spdx3_doc: spdx3.SpdxDocument | None
+) -> set[str]:
+    """
+    Get the IDs of the elements that an SPDX 3 SBOM is about.
+
+    Args:
+        object_set: The objects of the SBOM.
+        spdx3_doc: The ``SpdxDocument``.
+
+    Returns:
+        set[str]: The roots of the graph (see ``_build_spdx3_graph``) and, for
+            a root that is itself a collection, such as an Sbom, its
+            ``rootElement``.
+    """
+    root_ids: set[str] = set()
+    pending = list(_build_spdx3_graph(object_set, spdx3_doc).roots)
+    while pending:
+        root_id = pending.pop()
+        if root_id not in root_ids:
+            root_ids.add(root_id)
+            roots = getattr(object_set.find_by_id(root_id), "rootElement", None)
+            pending.extend(map(get_spdx3_element_id, roots or []))
+    return root_ids
+
+
 def get_reachable_nodes(
     sbom_spec: str, parsed_data: Any, spdx3_doc: Any = None
 ) -> tuple[set[str], dict[str, list[str]]]:

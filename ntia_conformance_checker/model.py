@@ -56,9 +56,12 @@ Outcome = Literal["present", "missing", "not-applicable", "out-of-scope", "not-c
 
 * ``present`` / ``missing`` -- the rule was checked and nothing / something is
   missing. A rule is also ``missing`` if the SBOM could not be parsed or has
-  no component to check.
+  no component to check. This states a fact, whatever the provision of the
+  rule: only a missing ``requirement`` affects the verdict, and a missing
+  ``permission`` is not a problem.
 * ``not-applicable`` -- the standard does not cover the SBOM's specification
-  (:attr:`Spec.sbom_specs`).
+  (:attr:`Spec.sbom_specs`), or the SBOM has no component of the kind that the
+  rule is about.
 * ``out-of-scope`` -- the rule is above the evaluated maturity level.
 * ``not-checked`` -- the checker has no check for the rule
   (:attr:`SpecRule.status` is not ``active``), whatever the maturity level

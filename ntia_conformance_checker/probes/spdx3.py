@@ -3,9 +3,13 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Probe of the SPDX 3 properties of the document.
+"""Probes of SPDX 3 properties.
 
-A spec that uses it must cover SPDX 3 only (``sbom_specs: [spdx3]``).
+Each probe is one general way to obtain and evaluate information, which many
+rules share. A rule gives it the SPDX names, so a new requirement needs no new
+probe. They let a rule say which SPDX 3 property one kind of
+component must have, such as ``ai_typeOfModel`` on an AI model.  A spec that
+uses them must cover SPDX 3 only (``sbom_specs: [spdx3]``).
 
 Property and type names are those of SPDX 3.0.1 JSON, and are checked against the
 model bindings when a spec is loaded. ``name@Type`` asks for a value of that type
@@ -21,6 +25,7 @@ from spdx_python_model.bindings import v3_0_1 as spdx3
 
 from ..model import Finding
 from ..spdx3_utils import (
+    SPDX3_KIND_CLASSES,
     get_spdx3_concrete_classes,
     get_spdx3_property_names,
     get_spdx3_range_classes,
@@ -44,6 +49,27 @@ Classes: TypeAlias = "Collection[type[spdx3.SHACLObject]]"
 
 
 # ---- Params checks --------------------------------------------------------
+
+
+def _check_kind(params: Mapping[str, object]) -> str:
+    """
+    Check the ``kind`` param.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Returns:
+        str: The kind.
+
+    Raises:
+        ValueError: If it is not a kind of component.
+    """
+    kind = params.get("kind")
+    if not isinstance(kind, str) or kind not in SPDX3_KIND_CLASSES:
+        raise ValueError(
+            f"kind must be one of {sorted(SPDX3_KIND_CLASSES)!r}; got {kind!r}"
+        )
+    return kind
 
 
 def _check_list(params: Mapping[str, object], key: str) -> list[object]:
@@ -142,6 +168,21 @@ def _check_range(where: str, segment: str, classes: Classes) -> None:
         raise ValueError(f"{where}, but every value of {name!r} is of that type")
 
 
+def _check_property_params(params: Mapping[str, object]) -> None:
+    """
+    Check the params of :func:`require_property`.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If ``kind`` is unknown, or the classes of the kind do not
+            have one of ``properties`` or it cannot have the type.
+    """
+    classes = SPDX3_KIND_CLASSES[_check_kind(params)]
+    _check_properties(params, "properties", classes)
+
+
 def _check_document_params(params: Mapping[str, object]) -> None:
     """
     Check the params of :func:`require_document_property`.
@@ -160,17 +201,18 @@ def _check_document_params(params: Mapping[str, object]) -> None:
 # ---- Probes ---------------------------------------------------------------
 
 
-@probe("require_document_property", validate=_check_document_params, spdx3_only=True)
-def require_document_property(
-    checker: CheckerProtocol, *, properties: list[str]
+@probe("require_property", validate=_check_property_params, spdx3_only=True)
+def require_property(
+    checker: CheckerProtocol,
+    *,
+    kind: str,
+    properties: list[str],
 ) -> Iterable[Finding]:
-    """Require the document or its creation information to have a property.
+    """Require every component of ``kind`` to have one of ``properties``.
 
     A property counts if its value says something: not if it is blank, a
     no-assertion value, or an agent or tool that has no name. A reference to an
     element counts only if the document defines or imports the element.
-    ``NoneElement`` does not count as an agent, as it names no one (SPDX 3.0.1
-    Core/Individuals/NoneElement).
 
     With ``name@Type``, only the values of that type or of a subclass are
     considered. An element must then be defined in the document, as nothing says
@@ -181,9 +223,29 @@ def require_document_property(
 
     Args:
         checker: the running checker instance.
-        properties: SPDX 3 property names, e.g. ``["createdUsing"]``, or
-            ``name@Type``, e.g. ``["createdBy@Organization"]``; one that says
-            something is enough.
+        kind: a key of
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`.
+        properties: SPDX 3 property names, e.g. ``["builtTime", "releaseTime"]``,
+            or ``name@Type``, e.g. ``["suppliedBy@Organization"]``.
+
+    Yields:
+        Finding: One for each component that has none of the properties.
+    """
+    for name, spdx_id in checker.components_without_property(kind, properties):
+        yield Finding(component_id=spdx_id, component_name=name)
+
+
+@probe("require_document_property", validate=_check_document_params, spdx3_only=True)
+def require_document_property(
+    checker: CheckerProtocol, *, properties: list[str]
+) -> Iterable[Finding]:
+    """Require the document or its creation information to have a property.
+
+    Args:
+        checker: the running checker instance.
+        properties: SPDX 3 property names, e.g. ``["createdUsing"]``; one that
+            says something is enough, as in :func:`require_property`, also
+            ``name@Type``, e.g. ``["createdBy@Organization"]``.
 
     Yields:
         Finding: One for the document if it has none of the properties.

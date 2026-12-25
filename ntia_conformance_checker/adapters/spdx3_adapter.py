@@ -14,10 +14,14 @@ from spdx_tools.spdx.validation.validation_message import (
     ValidationMessage,
 )
 
-from ntia_conformance_checker.graph_utils import _collect_spdx3_known_and_package_ids
+from ntia_conformance_checker.graph_utils import (
+    _collect_spdx3_known_and_package_ids,
+    get_spdx3_root_ids,
+)
 from ntia_conformance_checker.spdx3_utils import (
     SPDX3_INDIVIDUAL_ALIASES,
     SPDX3_INDIVIDUAL_ELEMENT_IRIS,
+    SPDX3_KIND_CLASSES,
     SPDX3_NONE_AND_NOASSERTION_IRIS,
     get_all_packages,
     get_spdx3_element_id,
@@ -34,11 +38,36 @@ from .spdx3_values import (
     _is_blank,
     _is_blank_ref,
     _is_stated,
+    _local_name,
     is_blank_license_expression,
 )
 
 # Properties for which the checker reads NOASSERTION as no value.
-_NOASSERTION_PROPERTIES = frozenset({"createdBy"})
+_NOASSERTION_PROPERTIES = frozenset(
+    {"createdBy", "originatedBy", "software_copyrightText", "suppliedBy"}
+)
+
+
+def _is_model(package: spdx3.software_Package) -> bool:
+    """
+    Check if an AI package is a model, not an application built around one.
+
+    SPDX 3.0.1 AI/Classes/AIPackage describes "an AI application or trained AI
+    model". Of the purposes in Software/Vocabularies/SoftwarePurpose, only
+    ``application`` ("a software application") says that it is the former; the
+    others, such as ``file`` or ``archive``, can also be how a model is
+    packaged.
+
+    Args:
+        package: The AI package.
+
+    Returns:
+        bool: False if ``application`` is among its purposes and ``model`` is
+            not; True otherwise, also if it states no purpose.
+    """
+    primary = package.software_primaryPurpose
+    purposes = set(map(_local_name, [primary, *package.software_additionalPurpose]))
+    return "application" not in purposes or "model" in purposes
 
 
 class Spdx3Adapter(SbomAdapter):
@@ -197,6 +226,45 @@ class Spdx3Adapter(SbomAdapter):
         the packages that it defines."""
         return _collect_spdx3_known_and_package_ids(self.object_set)
 
+    @cached_property
+    def _root_ids(self) -> set[str]:
+        """IDs of the elements that the SBOM is about."""
+        return get_spdx3_root_ids(self.object_set, self.spdx3_doc)
+
+    def _packages_of_kind(
+        self, kind: str, reachable_ids: set[str] | None
+    ) -> list[tuple[str, str, spdx3.software_Package]]:
+        """
+        Retrieve the packages of a kind.
+
+        Args:
+            kind: A key of ``SPDX3_KIND_CLASSES``.
+            reachable_ids: Only packages with these IDs; None for any.
+
+        Returns:
+            list[tuple[str, str, spdx3.software_Package]]: Name, SPDX ID and
+                package, sorted by name and ID.
+        """
+        packages = [
+            package
+            for package in get_all_packages(self.object_set)
+            if isinstance(package, SPDX3_KIND_CLASSES[kind])
+        ]
+        if kind == "ai_model":
+            packages = [p for p in packages if _is_model(p)]
+        elif kind == "system":
+            packages = [
+                p for p in packages if get_spdx3_element_id(p) in self._root_ids
+            ]
+        entries = [
+            ((p.name or "").strip(), get_spdx3_element_id(p).strip(), p)
+            for p in packages
+        ]
+        return sorted(
+            (e for e in entries if reachable_ids is None or e[1] in reachable_ids),
+            key=lambda entry: entry[:2],
+        )
+
     def _is_known(self, spdx_id: str) -> bool:
         """Check if the document or the SPDX 3 model defines an element, or, if
         imported elements count, the document imports it."""
@@ -304,6 +372,27 @@ class Spdx3Adapter(SbomAdapter):
                 refs = [r for r in refs if get_spdx3_element_id(r) not in none]
             value = [r for r in refs if self._refers_to_something(r)]
         return _is_stated(value, noassertion)
+
+    def get_components_of_kind(
+        self, kind: str, reachable_ids: set[str] | None
+    ) -> list[tuple[str, str]]:
+        return [entry[:2] for entry in self._packages_of_kind(kind, reachable_ids)]
+
+    def get_components_without_properties(
+        self,
+        kind: str,
+        properties: Sequence[str],
+        reachable_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        return [
+            (name, spdx_id)
+            for name, spdx_id, package in self._packages_of_kind(kind, reachable_ids)
+            if not self._has_any_property(package, properties)
+        ]
+
+    def _has_any_property(self, obj: object, properties: Sequence[str]) -> bool:
+        """Check if an object states one of some properties; see ``_has_property``."""
+        return any(self._has_property(obj, prop) for prop in properties)
 
     def get_element_names(self) -> dict[str, str]:
         return {

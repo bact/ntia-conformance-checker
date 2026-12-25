@@ -33,15 +33,18 @@ def _unshared_attributes(rule: SpecRule, sbom_spec: str) -> set[str]:
         sbom_spec: An SBOM specification.
 
     Returns:
-        set[str]: The ``attribute`` that the probe for ``sbom_spec`` reads as an
-            override; that of the rule's own ``probe`` is not one, as its
-            result is what the reports show.
+        set[str]: Each ``attribute`` that the probe for ``sbom_spec`` reads in a
+            ``require_any`` or as an override; that of the rule's own ``probe``
+            is not one, as its result is what the reports show.
     """
     probe = rule.probe_for(sbom_spec)
-    if probe is None or probe is rule.probe:
+    if probe is None or (probe is rule.probe and "attribute" in probe.params):
         return set()
-    attribute = probe.params.get("attribute")
-    return {str(attribute)} if attribute else set()
+    return {
+        str(ref.params["attribute"])
+        for ref in probe.alternatives
+        if "attribute" in ref.params
+    }
 
 
 def _other_reader_problem(
@@ -59,9 +62,9 @@ def _other_reader_problem(
     Returns:
         str: The problem with the first other rule whose ``probe`` reads the
             same ``attribute`` with another override for ``sbom_spec``, or
-            none, or that reads it on ``sbom_spec`` in an override, which does
-            not see what this override finds; empty if there is no such rule,
-            or ``probe`` reads no ``attribute``.
+            none, or that reads it on ``sbom_spec`` in a ``require_any`` or an
+            override, which do not see what this override finds; empty if there
+            is no such rule, or ``probe`` reads no ``attribute``.
     """
     attribute = probe.params.get("attribute")
     override = probe.overrides[sbom_spec]
@@ -70,8 +73,9 @@ def _other_reader_problem(
             continue
         if attribute in _unshared_attributes(other, sbom_spec):
             return (
-                f"rule {other.slug!r} reads {attribute!r} in an override, which "
-                f"does not see what the override for {sbom_spec!r} finds"
+                f"rule {other.slug!r} reads {attribute!r} in a require_any probe or "
+                f"an override, which does not see what the override for "
+                f"{sbom_spec!r} finds"
             )
         reads = other.probe.params.get("attribute")
         if reads == attribute and other.probe.overrides.get(sbom_spec) != override:
@@ -236,12 +240,13 @@ def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
         return ""
     for sbom_spec in filter(spec.covers_sbom_spec, sorted(SUPPORTED_SBOM_SPECS)):
         probe = rule.probe_for(sbom_spec)
-        if probe and not runs_on(probe.name, sbom_spec):
-            return (
-                f"probe {probe.name!r} reads SPDX 3 only, but would run on "
-                f"{sbom_spec!r}; set sbom_specs to ['spdx3'], or use it in "
-                f"an override for 'spdx3' only"
-            )
+        for ref in probe.alternatives if probe else ():
+            if not runs_on(ref.name, sbom_spec):
+                return (
+                    f"probe {ref.name!r} reads SPDX 3 only, but would run on "
+                    f"{sbom_spec!r}; set sbom_specs to ['spdx3'], or use it in "
+                    f"an override for 'spdx3' only"
+                )
     return ""
 
 
@@ -260,8 +265,8 @@ def probe_problem(spec: Spec, rule: SpecRule) -> str:
             probe and is about what the probe is about. Reports show one
             result for an element, so the rules whose ``probe`` reads the same
             ``attribute`` have the same override for a specification and the
-            same params, and no override that runs on it reads the
-            ``attribute``. A probe with
+            same params, and no ``require_any`` or override that runs on it
+            reads the ``attribute``. A probe with
             ``accept_with_advisory`` fits :func:`_acceptance_problem`. A probe
             that reads SPDX 3 only does not run on another specification.
     """

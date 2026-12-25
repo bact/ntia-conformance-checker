@@ -17,8 +17,9 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from ntia_conformance_checker import RuleBasedChecker, SbomChecker
+from ntia_conformance_checker.constants import SUPPORTED_COMPLIANCE_STANDARDS_DESC
 from ntia_conformance_checker.registry import get_spec
-from ntia_conformance_checker.spec import ProbeRef
+from ntia_conformance_checker.spec import ProbeRef, SpecMaturity
 from ntia_conformance_checker.spec_loader import SpecLoadError, load_spec
 
 if TYPE_CHECKING:
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
 DATA = Path(__file__).parent / "data"
 RULES = Path(__file__).parent.parent / "ntia_conformance_checker" / "rules"
+SPDX2 = DATA / "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
 SPDX3 = DATA / "spdx3/no_elements_missing.json"
 NO_SUPPLIER = DATA / "spdx3/missing_supplier_name.json"
 NO_SUPPLIER2 = DATA / "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
@@ -34,6 +36,7 @@ TERMS = "https://spdx.org/rdf/3.0.1/terms/"
 UNDEFINED = "https://example.com/undefined"
 
 ATTRIBUTE = "{{ name: require_{0}_attribute, params: {{ attribute: {1} }}{2} }}"
+PROPERTY = "{ name: require_property, params: { kind: component, properties: [%s] } }"
 DOCUMENT = "{ name: require_document_property, params: { properties: [%s] } }"
 
 
@@ -68,6 +71,67 @@ def _load(tmp_path: Path, a: str, b: str = _author(), sbom_specs: str = "") -> S
     return load_spec(path)
 
 
+@pytest.mark.parametrize(
+    ("sbom", "supplier", "author", "passes"),
+    [
+        (SPDX3, "summary", "comment", False),  # stricter than presence
+        (NO_SUPPLIER, "name", "name", True),  # weaker than presence
+        (SPDX2, "summary", "comment", True),  # probe: SPDX 3 probes cannot read it
+    ],
+)
+def test_reports_agree_with_the_rule_result(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    sbom: Path,
+    supplier: str,
+    author: str,
+    passes: bool,
+) -> None:
+    """SPDX 3 is evaluated by its override, and every report shows its result."""
+    monkeypatch.setitem(SUPPORTED_COMPLIANCE_STANDARDS_DESC, "demo", "Demo")
+    spec = _load(
+        tmp_path,
+        _supplier(f"spdx3: {PROPERTY % supplier}"),
+        _author(f"spdx3: {DOCUMENT % author}"),
+    )
+    sbom_spec = "spdx2" if sbom is SPDX2 else "spdx3"
+    checker = RuleBasedChecker(str(sbom), compliance=spec, sbom_spec=sbom_spec)
+
+    assert checker.MIN_ELEMENTS == ["supplier"]
+    assert checker.compliant is passes
+    assert checker.table_elements == [("A?", passes), ("B?", passes)]
+    names = [DATASET][passes:]
+    listed = [
+        (info, [name for name, _ in components])
+        for info, components in (checker.all_components_without_info)
+    ]
+    assert [name for name, _ in checker.components_without_suppliers] == names
+    assert listed == ([] if passes else [("supplier", names)])
+    assert checker.doc_author is passes
+
+    report = checker.output_json()
+    assert report["authorNameProvided"] is passes
+    assert report["componentSuppliers"] == {
+        "nonconformantComponents": names,
+        "allProvided": passes,
+    }
+    outcome = "present" if passes else "missing"
+    assert [r["outcome"] for r in report["ruleResults"]] == [outcome] * 2
+    results = checker.output_sarif()["runs"][0]["results"]
+    kind = "pass" if passes else "fail"
+    assert {r["ruleId"]: r["kind"] for r in results} == {
+        "SBOM-DEMO-C-001": kind,
+        "SBOM-DEMO-C-002": kind,
+    }
+
+    checker.print_table_output(verbose=True)
+    checker.print_components_missing_info()
+    for text in (capsys.readouterr().out, unescape(checker.output_html())):
+        assert (f"supplier (1): {DATASET}" in text) is not passes
+        assert ("Missing required information" in text) is not passes
+
+
 def test_override_for_spdx2(tmp_path: Path) -> None:
     """SPDX 2 is evaluated by its override, and SPDX 3 by the probe itself."""
     name = ATTRIBUTE.format("component", "name", "")
@@ -84,9 +148,17 @@ def test_override_for_spdx2(tmp_path: Path) -> None:
 
 
 OTHER = _author(f"spdx3: {DOCUMENT % 'name'}")
+DATASETS = (PROPERTY % "name").replace("component", "dataset")
 TIMESTAMP = ATTRIBUTE.format("document", "timestamp", "")
 NESTED = ATTRIBUTE.format("document", "timestamp", f", spdx2: {DOCUMENT % 'name'}")
+ANY = ", ".join(ATTRIBUTE.format("component", e, "") for e in ("supplier", "name"))
+ANY_ATTRIBUTE = f"{{ name: require_any, params: {{ probes: [{ANY}] }} }}"
+SUPPLIER = ATTRIBUTE.format("component", "supplier", "")
 AUTHOR = ATTRIBUTE.format("document", "author", "")
+UNSHARED = (
+    "rule 'demo-b' reads 'supplier' in a require_any probe or an override, which "
+    "does not see what the override for 'spdx3' finds"
+)
 ACCEPT = "accept_with_advisory: [%s]"
 
 
@@ -97,6 +169,7 @@ def _accept(probe: str, value: str) -> str:
 
 SPDX3_ONLY = ", sbom_specs: [spdx3]"
 SPDX2_ONLY = ", sbom_specs: [spdx2]"
+ABOUT = "the override for 'spdx3' is about {0!r}, but the probe is about {1!r}"
 # case: (keys of rule demo-a, of rule demo-b, sbom_specs, start of the message)
 _REJECTED = {
     "not a probe": (_author("spdx3: 3"), _author(), "", "probe.spdx3: probe must"),
@@ -131,6 +204,18 @@ _REJECTED = {
         "",
         "probe.spdx3: an override cannot have overrides",
     ),
+    "document and component": (
+        _author(f"spdx3: {PROPERTY % 'name'}"),
+        _supplier(),
+        "",
+        ABOUT.format("component", "document"),
+    ),
+    "another kind": (
+        _supplier(f"spdx3: {DATASETS}"),
+        _author(),
+        "",
+        ABOUT.format("dataset", "component"),
+    ),
     "only spdx3": (
         OTHER,
         _supplier(),
@@ -150,11 +235,35 @@ _REJECTED = {
         "",
         "the override for 'spdx3' is the same as the probe",
     ),
+    "same element in require_any": (
+        _supplier(f"spdx3: {PROPERTY % 'name'}"),
+        f"probe: {ANY_ATTRIBUTE}",
+        "",
+        UNSHARED,
+    ),
+    "same element in the require_any of an override": (
+        _supplier(f"spdx3: {PROPERTY % 'name'}"),
+        _probe("component", "name", f"spdx3: {ANY_ATTRIBUTE}"),
+        "",
+        UNSHARED,
+    ),
+    "same element in an override": (
+        _supplier(f"spdx3: {PROPERTY % 'name'}"),
+        _probe("component", "name", f"spdx3: {SUPPLIER}"),
+        "",
+        UNSHARED,
+    ),
     "same element of the document in an override": (
         OTHER,
         _probe("document", "timestamp", f"spdx3: {AUTHOR}"),
         "",
         "rule 'demo-b' reads 'author' in a",
+    ),
+    "second override": (
+        _supplier(f"spdx2: {PROPERTY % 'name'}, spdx3: {SUPPLIER}"),
+        _author(),
+        "",
+        "the override for 'spdx3' is the same as the probe",
     ),
     **{
         f"accept {value}": (
@@ -204,6 +313,19 @@ _REJECTED = {
         "",
         "accept_with_advisory: only no_assertion fits this attribute",
     ),
+    "SPDX 3 probe for SPDX 2": (
+        _supplier(f"spdx2: {PROPERTY % 'suppliedBy'}"),
+        _author(),
+        "",
+        "probe 'require_property' reads SPDX 3 only, but would run on 'spdx2'",
+    ),
+    "SPDX 3 probe for SPDX 2 in require_any": (
+        "probe: { name: require_any, params: { probes: "
+        f"[{SUPPLIER}, {PROPERTY % 'suppliedBy'}] }} }}",
+        _author(),
+        "",
+        "probe 'require_property' reads SPDX 3 only, but would run on 'spdx2'",
+    ),
     "same element, another result": (
         OTHER,
         _author(),
@@ -245,6 +367,32 @@ def test_loader_accepts(tmp_path: Path) -> None:
         _load(tmp_path, f"{_author()}, probe_spdx3: {DOCUMENT % 'name'}")
 
 
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        # Rule a reads the element in its own override
+        (_supplier(f"spdx3: {ANY_ATTRIBUTE}"), _author()),
+        # Rule b reads it in a require_any, but not on SPDX 3
+        (
+            _supplier(f"spdx3: {PROPERTY % 'name'}"),
+            f"probe: {ANY_ATTRIBUTE[:-1]}, spdx3: {PROPERTY % 'summary'} }}",
+        ),
+        # Neither probe reads an attribute
+        (
+            f"probe: {(PROPERTY % 'name')[:-1]}, spdx2: {SUPPLIER} }}",
+            f"probe: {(PROPERTY % 'summary')[:-1]}, spdx2: "
+            f"{ATTRIBUTE.format('component', 'name', '')} }}",
+        ),
+    ],
+)
+def test_loader_accepts_unrelated_overrides(tmp_path: Path, a: str, b: str) -> None:
+    """Overrides are compared only where two rules read the same element."""
+    assert all(
+        rule.probe and rule.probe.overrides for rule in _load(tmp_path, a).rules[:1]
+    )
+    assert _load(tmp_path, a, b).rules[1].probe
+
+
 def test_sbom_types_are_kept(tmp_path: Path) -> None:
     """The SBOM types are not a flag, so no rule result replaces them."""
     spec = _load(
@@ -255,7 +403,7 @@ def test_sbom_types_are_kept(tmp_path: Path) -> None:
     assert checker.sbom_gen_context and isinstance(checker.sbom_gen_context, list)
 
 
-NAME = ProbeRef(name="require_component_attribute", params={"attribute": "name"})
+NAME = ProbeRef(name="require_property", params={"kind": "component"})
 CREATED_BY_NAME = ProbeRef(
     name="require_document_property", params={"properties": ["createdBy"]}
 )
@@ -353,6 +501,27 @@ def test_checker_rejects_agent_types_that_are_no_list(
         RuleBasedChecker(
             str(SPDX3), compliance=replace(spec, rules=rules), sbom_spec="spdx3"
         )
+
+
+LEVELS = (SpecMaturity(level=0, id="a"), SpecMaturity(level=1, id="b"))
+
+
+@pytest.mark.parametrize(("maturity", "adopted"), [(0, False), (1, True)])
+def test_rule_out_of_scope_keeps_the_probe_result(
+    tmp_path: Path, maturity: int, adopted: bool
+) -> None:
+    """The override of a rule above the maturity level is not run or adopted."""
+    spec = _load(tmp_path, _supplier(f"spdx3: {PROPERTY % 'name'}"))
+    rules = (replace(spec.rules[0], maturity=1), spec.rules[1])
+    spec = replace(spec, maturity_levels=LEVELS, rules=rules)
+    checker = RuleBasedChecker(
+        str(NO_SUPPLIER), compliance=spec, sbom_spec="spdx3", maturity=maturity
+    )
+    outcome = checker.rule_results()["SBOM-DEMO-C-001"].outcome
+    assert outcome == ("present" if adopted else "out-of-scope")
+    assert bool(checker.components_without_suppliers) is not adopted
+    assert checker.output_json()["componentSuppliers"]["allProvided"] is adopted
+    assert checker.compliant
 
 
 Edit = Callable[[list[dict[str, Any]]], None]

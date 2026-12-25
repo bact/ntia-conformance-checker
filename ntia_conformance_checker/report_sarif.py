@@ -557,6 +557,9 @@ def _rule_results(
         entries.append(("pass", f"No missing {what} found.", _locations(sbom_file)))
     elif result.outcome == "not-applicable":
         text = f"Not checked: {spec.title} does not cover {checker.sbom_spec} SBOMs."
+        if spec.covers_sbom_spec(checker.sbom_spec):
+            text = "Not checked: the SBOM has no component of the kind that the "
+            text += f"rule is about: {', '.join(spec.component_kinds(rule))}."
         entries.append(("notApplicable", text, _locations(sbom_file)))
     return [
         {

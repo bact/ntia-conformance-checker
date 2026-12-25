@@ -16,29 +16,42 @@ from ntia_conformance_checker.spdx3_utils import (
 
 from .adapter_interface import is_blank_string
 
-_ELEMENT_INDIVIDUALS = spdx3.IndividualElement.NAMED_INDIVIDUALS
-_LICENSE_INDIVIDUALS = spdx3.expandedlicensing_IndividualLicensingInfo.NAMED_INDIVIDUALS
-
-# No-assertion individuals: the IRIs of NoAssertionElement and NoAssertionLicense,
-# the alias of the latter, and the compact names of both.
+# No-assertion individuals: the IRIs of NoAssertionElement, NoAssertionLicense
+# and the noAssertion entry of every vocabulary that has one, such as SPDX 3.0.1
+# Core/Vocabularies/SupportType and Dataset/Vocabularies/DatasetType; the alias
+# of NoAssertionLicense; and the compact names of the first two.
 # None individuals state "none", so are not blank.
 _BLANK_INDIVIDUALS: frozenset[str] = frozenset(
     {
-        _ELEMENT_INDIVIDUALS["NoAssertionElement"],
-        _LICENSE_INDIVIDUALS["NoAssertionLicense"],
-        "NoAssertionElement",
-        "expandedlicensing_NoAssertionLicense",
+        iri
+        for cls in spdx3.SHACLObject.CLASSES.values()
+        for name, iri in cls.NAMED_INDIVIDUALS.items()
+        if name.lower().startswith("noassertion")
     }
     | {
         alias
         for alias, iri in SPDX3_INDIVIDUAL_ALIASES.items()
         if iri.endswith("/NoAssertionLicense")
     }
+    | {"NoAssertionElement", "expandedlicensing_NoAssertionLicense"}
 )
 
-# Properties that hold what a non-element object of the document says: Hash,
-# ExternalIdentifier, ExternalRef and ExternalMap.
-_CONTENT_PROPERTIES = ("hashValue", "identifier", "locator", "externalSpdxId")
+# Properties that hold what a non-element object says: Hash,
+# ContentIdentifier, DictionaryEntry,
+# ExternalIdentifier, ExternalRef, ExternalMap, EnergyConsumption
+# and EnergyConsumptionDescription.
+_CONTENT_PROPERTIES = (
+    "hashValue",
+    "software_contentIdentifierValue",
+    "value",
+    "identifier",
+    "locator",
+    "externalSpdxId",
+    "ai_finetuningEnergyConsumption",
+    "ai_inferenceEnergyConsumption",
+    "ai_trainingEnergyConsumption",
+    "ai_energyQuantity",
+)
 
 
 def _is_blank(value: object, noassertion: bool = False) -> bool:
@@ -98,6 +111,19 @@ def is_blank_license_expression(obj: object) -> bool:
     )
 
 
+def _local_name(iri: object) -> str:
+    """
+    Get the entry name of a vocabulary IRI.
+
+    Args:
+        iri: The IRI, such as ``.../Software/SoftwarePurpose/model``.
+
+    Returns:
+        str: The last segment; empty if there is no IRI.
+    """
+    return str(iri or "").rsplit("/", maxsplit=1)[-1]
+
+
 def _get_value(obj: object, prop: str) -> Any:
     """
     Get the value of a property of an SPDX 3 object.
@@ -136,9 +162,10 @@ def _is_stated(value: object, noassertion: bool = False) -> bool:
         noassertion: Whether ``NOASSERTION`` strings say nothing.
 
     Returns:
-        bool: True for a string or reference that is not blank or a no-assertion
-            individual; for an agent or tool with a name; for any other object,
-            unless its content says nothing; and for a list with such a value.
+        bool: True for a number, 0 included; for a string or reference that is
+            not blank or a no-assertion individual; for an agent or tool with
+            a name; for any other object, unless its content says nothing; and
+            for a list with such a value.
     """
     if value is None:
         return False
@@ -151,6 +178,6 @@ def _is_stated(value: object, noassertion: bool = False) -> bool:
     if isinstance(value, spdx3.SHACLObject):
         content = [getattr(value, p) for p in _CONTENT_PROPERTIES if hasattr(value, p)]
         return not content or any(_is_stated(item, noassertion) for item in content)
-    return isinstance(value, Iterable) and any(
-        _is_stated(item, noassertion) for item in value
-    )
+    if isinstance(value, Iterable):
+        return any(_is_stated(item, noassertion) for item in value)
+    return True

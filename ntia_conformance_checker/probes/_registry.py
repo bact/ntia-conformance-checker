@@ -51,6 +51,16 @@ class CheckerProtocol(Protocol):
         one of ``agent_types`` if there are any."""
         raise NotImplementedError
 
+    def components_without_property(
+        self, kind: str, properties: Sequence[str]
+    ) -> list[tuple[str, str]]:
+        """See :meth:`.SbomAdapter.get_components_without_properties`."""
+        raise NotImplementedError
+
+    def has_components(self, kind: str) -> bool:
+        """True iff the SBOM has a reachable component of ``kind``."""
+        raise NotImplementedError
+
     def document_declares(self, properties: Sequence[str]) -> bool:
         """See :meth:`.SbomAdapter.document_declares`."""
         raise NotImplementedError

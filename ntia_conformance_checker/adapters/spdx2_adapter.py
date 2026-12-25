@@ -137,6 +137,17 @@ class Spdx2Adapter(SbomAdapter):
             and _is_blank(package.copyright_text, noassertion=True)
         ]
 
+    def get_components_of_kind(
+        self, kind: str, reachable_ids: set[str] | None
+    ) -> list[tuple[str, str]]:
+        if kind != "component":
+            return super().get_components_of_kind(kind, reachable_ids)
+        return [
+            (package.name or "", package.spdx_id or "")
+            for package in getattr(self.doc, "packages", [])
+            if reachable_ids is None or package.spdx_id in reachable_ids
+        ]
+
     def get_element_names(self) -> dict[str, str]:
         return {
             element.spdx_id: element.name

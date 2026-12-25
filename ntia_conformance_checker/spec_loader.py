@@ -42,6 +42,9 @@ the schema:
           probe:
             name: require_component_attribute
             params: { attribute: supplier }
+            spdx3:                               # optional; runs on SPDX 3 instead
+              name: require_property
+              params: { kind: component, properties: [suppliedBy] }
 """
 
 from __future__ import annotations

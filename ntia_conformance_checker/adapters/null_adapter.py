@@ -59,6 +59,19 @@ class NullAdapter(SbomAdapter):
     ) -> list[tuple[str, str]]:
         return []
 
+    def get_components_of_kind(
+        self, kind: str, reachable_ids: set[str] | None
+    ) -> list[tuple[str, str]]:
+        return []
+
+    def get_components_without_properties(
+        self,
+        kind: str,
+        properties: Sequence[str],
+        reachable_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        return []
+
     def document_declares(self, properties: Sequence[str]) -> bool:
         return False
 

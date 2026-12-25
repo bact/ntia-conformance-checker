@@ -2,19 +2,22 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the probe of SPDX 3 properties of the document."""
+"""Tests for the probes of SPDX 3 properties."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
 from dataclasses import replace
+from html import unescape
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from ntia_conformance_checker import RuleBasedChecker
+from ntia_conformance_checker.constants import SUPPORTED_COMPLIANCE_STANDARDS_DESC
+from ntia_conformance_checker.spec import ProbeRef
 from ntia_conformance_checker.spec_loader import SpecLoadError, load_spec
 
 if TYPE_CHECKING:
@@ -54,11 +57,26 @@ def _add(type_: str, spdx_id: str, **props: object) -> Edit:
     return lambda graph: graph.append({**element, **props})
 
 
+def _link(from_: str, type_: str, to: str) -> Edit:
+    """Add a relationship; ``to`` is an ID or the IRI of an individual."""
+    to = to if "://" in to else BASE + to
+    ends = {"from": BASE + from_, "relationshipType": type_, "to": [to]}
+    return _add("Relationship", f"rel-{type_}-{from_}", **ends)
+
+
+def _drop(name: str) -> Edit:
+    """Remove an element."""
+    return lambda graph: graph.remove(
+        next(obj for obj in graph if obj.get("spdxId") == BASE + name)
+    )
+
+
 def _spec(
     tmp_path: Path,
     probe: str,
     params: str,
     sbom_specs: str = "[spdx3]",
+    provision: str = "requirement",
 ) -> Spec:
     """Load a spec with one rule."""
     path = tmp_path / "demo.yaml"
@@ -70,6 +88,7 @@ rules:
   - number: 1
     slug: demo-a
     spec_category: c
+    provision: {provision}
     competency_question: A?
     probe: {{ name: require_{probe}, params: {{ {params} }} }}
 """,
@@ -100,6 +119,55 @@ def _failing(checker: RuleBasedChecker) -> list[str]:
 
 IMPORTS = [{"type": "ExternalMap", "externalSpdxId": BASE + "imported"}]
 IMPORTED = [_set("doc", **{"import": IMPORTS})]
+VERSION = "properties: [software_packageVersion]"
+ALL = ["app", "model", "dataset", "test-dataset"]
+APPLICATION = [_set("model", software_primaryPurpose="application")]
+NO_PACKAGE = [_set("sbom", rootElement=[BASE + "file"]), _add("software_File", "file")]
+
+
+@pytest.mark.parametrize(
+    ("kind", "edits", "failing"),
+    [
+        ("component", [], ALL),
+        ("ai_model", [], ["model"]),
+        ("ai_model", [_set("model", software_primaryPurpose=None)], ["model"]),
+        (
+            "ai_model",
+            [
+                _set("model", software_primaryPurpose="application"),
+                _set("model", software_additionalPurpose=["model"]),
+            ],
+            ["model"],
+        ),
+        ("ai_model", [_set("model", software_primaryPurpose="file")], ["model"]),
+        ("dataset", [], ["dataset", "test-dataset"]),
+        ("dataset", [_drop("rel-trained")], ["test-dataset"]),
+        ("system", [], ["app"]),
+        ("system", [_set("doc", rootElement=[BASE + "model"])], ["model"]),
+        (
+            "system",
+            [_set("sbom", rootElement=[BASE + "app", BASE + "dataset"])],
+            ["app", "dataset"],
+        ),
+        (
+            "system",
+            [_set("doc", rootElement=None), _link("doc", "describes", "app")],
+            ["app"],
+        ),
+        (
+            "system",
+            [_set("doc", rootElement=None), _link("doc", "describes", "sbom")],
+            ["app"],
+        ),
+    ],
+)
+def test_kinds(
+    tmp_path: Path, kind: str, edits: list[Edit], failing: list[str]
+) -> None:
+    """A rule is about the reachable components of its kind."""
+    params = f"kind: {kind}, properties: [comment]"
+    found = _failing(_check(tmp_path, "property", params, *edits))
+    assert sorted(found) == sorted(failing)
 
 
 def _identifier(type_: str, identifier: str = "x") -> list[dict[str, str]]:
@@ -115,6 +183,120 @@ def _identifier(type_: str, identifier: str = "x") -> list[dict[str, str]]:
 def _reference(type_: str, locator: str) -> list[dict[str, object]]:
     reference = {"externalRefType": type_, "locator": [locator]}
     return [{"type": "ExternalRef", **reference}]
+
+
+def _energy(**props: str) -> dict[str, object]:
+    description = {"type": "ai_EnergyConsumptionDescription", **props}
+    return {
+        "type": "ai_EnergyConsumption",
+        "ai_trainingEnergyConsumption": [description],
+    }
+
+
+@pytest.mark.parametrize(
+    ("prop", "value", "passes"),
+    [
+        ("ai_typeOfModel", None, False),
+        ("ai_typeOfModel", ["transformer"], True),
+        ("ai_typeOfModel", [" "], False),
+        ("ai_useSensitivePersonalInformation", "no", True),
+        ("ai_useSensitivePersonalInformation", "noAssertion", False),
+        ("supportLevel", ["noAssertion"], False),
+        ("supportLevel", ["noAssertion", "support"], True),
+        ("supportLevel", ["noSupport"], True),
+        ("software_copyrightText", "NONE", True),
+        ("software_copyrightText", "NOASSERTION", False),
+        ("originatedBy", [BASE + "org"], True),
+        ("originatedBy", [BASE + "nameless"], False),
+        ("originatedBy", [BASE + "undefined"], False),
+        ("originatedBy", [BASE + "imported"], True),
+        ("originatedBy", [CORE + "SpdxOrganization"], True),
+        ("suppliedBy", "https://spdx.org/", True),
+        ("suppliedBy", BASE + "org", True),
+        ("externalIdentifier", _identifier("packageUrl"), True),
+        ("externalIdentifier", _identifier("other"), True),
+        ("externalIdentifier", _identifier("packageUrl", " "), False),
+        ("externalRef", [{"type": "ExternalRef", "locator": ["x"]}], True),
+        ("externalRef", [{"type": "ExternalRef", "comment": "x"}], False),
+        (
+            "ai_hyperparameter",
+            [{"type": "DictionaryEntry", "key": "k", "value": "0"}],
+            True,
+        ),
+        ("ai_hyperparameter", [{"type": "DictionaryEntry", "key": "k"}], False),
+        (
+            "ai_hyperparameter",
+            [{"type": "DictionaryEntry", "key": "k", "value": " "}],
+            False,
+        ),
+        ("ai_metric", [{"type": "DictionaryEntry", "key": "accuracy"}], False),
+        ("ai_energyConsumption", {"type": "ai_EnergyConsumption"}, False),
+        ("ai_energyConsumption", _energy(), False),
+        (
+            "ai_energyConsumption",
+            _energy(ai_energyQuantity="0", ai_energyUnit="kilowattHour"),
+            True,
+        ),
+        (
+            "verifiedUsing",
+            [{"type": "Hash", "algorithm": "sha256", "hashValue": "ab"}],
+            True,
+        ),
+    ],
+)
+def test_property_values(
+    tmp_path: Path, prop: str, value: object, passes: bool
+) -> None:
+    """A property counts only if its value says something."""
+    checker = _check(
+        tmp_path,
+        "property",
+        f"kind: ai_model, properties: [{prop}]",
+        _set("model", **{prop.partition("/")[0]: value}),
+        _add("Organization", "nameless"),
+        *IMPORTED,
+    )
+    assert _failing(checker) == ([] if passes else ["model"])
+    assert checker.compliant is passes
+    assert checker.table_elements == [("A?", passes)]
+
+
+DISTRIBUTED = [
+    _add("software_File", "file", software_copyrightText="(c)"),
+    _link("dataset", "hasDistributionArtifact", "file"),
+]
+
+
+@pytest.mark.parametrize(
+    ("params", "edits", "failing"),
+    [
+        ("properties: [dataset_datasetSize]", [], ["test-dataset", "dataset"]),
+        (
+            "properties: [dataset_datasetSize, dataset_knownBias]",
+            [
+                _set("dataset", dataset_datasetSize=0),
+                _set("test-dataset", dataset_knownBias=["x"]),
+            ],
+            [],
+        ),
+        (
+            "properties: [dataset_datasetType]",
+            [_set("dataset", dataset_datasetType=["noAssertion"])],
+            ["dataset"],
+        ),
+        (
+            "properties: [software_copyrightText]",
+            DISTRIBUTED,
+            ["test-dataset", "dataset"],
+        ),
+    ],
+)
+def test_any_property(
+    tmp_path: Path, params: str, edits: list[Edit], failing: list[str]
+) -> None:
+    """One of the properties is enough."""
+    checker = _check(tmp_path, "property", f"kind: dataset, {params}", *edits)
+    assert _failing(checker) == failing
 
 
 LICENSING = "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/"
@@ -170,9 +352,6 @@ def _inline_license(text: str) -> Edit:
         ("createdBy@!Person", [*IMPORTED, by_imported], True),
         ("createdBy@!Person", [by_imported], False),
         ("rootElement", [], True),
-        ("createdBy@Organization", [], True),
-        ("createdBy@!Organization", [], False),
-        ("createdBy@!Person", [], True),
         ("rootElement", [_set("doc", rootElement=[BASE + "ghost"])], False),
     ],
 )
@@ -184,7 +363,150 @@ def test_document_property(
     assert _failing(checker) == ([] if passes else ["document"])
 
 
+UNREACHABLE = "No component of kind 'ai_model' is reachable from the SBOM root."
+
+
+@pytest.mark.parametrize(
+    ("kind", "edits", "outcome", "note"),
+    [
+        ("ai_model", APPLICATION, "not-applicable", ""),
+        ("ai_model", [_drop("rel-contains")], "missing", UNREACHABLE),
+        (
+            "system",
+            [*NO_PACKAGE, _link("file", "dependsOn", "app")],
+            "missing",
+            "No root element of the SBOM is a package.",
+        ),
+        (
+            "ai_model",
+            NO_PACKAGE,
+            "missing",
+            "No component is reachable from the SBOM root, so none was evaluated.",
+        ),
+    ],
+)
+def test_no_component_of_the_kind(
+    tmp_path: Path, kind: str, edits: list[Edit], outcome: str, note: str
+) -> None:
+    """A rule applies unless the SBOM has no component of its kind. A document
+    to which no requirement applies is not conformant."""
+    checker = _check(tmp_path, "property", f"kind: {kind}, properties: [name]", *edits)
+    result = checker.rule_results()[RULE_ID]
+    assert result.outcome == outcome
+    assert [f.note for f in result.findings] == ([note] if note else [])
+    listed = [("A?", [(note, "document")])] if note and edits != NO_PACKAGE else []
+    assert checker.all_components_without_info == listed
+    assert not checker.compliant
+    if outcome == "not-applicable":
+        assert not checker.table_elements
+        results = checker.output_sarif()["runs"][0]["results"]
+        (sarif,) = [r for r in results if r["kind"] == "notApplicable"]
+        assert "no component of the kind that the rule is about: ai_model" in (
+            sarif["message"]["text"]
+        )
+
+
+Reports = Callable[[RuleBasedChecker], tuple[str, str]]
+
+
+@pytest.fixture(name="reports")
+def fixture_reports(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> Reports:
+    """Give the verbose text report and the HTML report, without escapes."""
+    monkeypatch.setitem(SUPPORTED_COMPLIANCE_STANDARDS_DESC, "demo", "Demo")
+
+    def render(checker: RuleBasedChecker) -> tuple[str, str]:
+        checker.print_table_output(verbose=True)
+        checker.print_components_missing_info()
+        return capsys.readouterr().out, unescape(checker.output_html())
+
+    return render
+
+
+def test_reports_say_that_no_requirement_applies(
+    tmp_path: Path, reports: Reports
+) -> None:
+    """Every report says why an SBOM without a component of the kind fails."""
+    params = "kind: ai_model, properties: [name]"
+    checker = _check(tmp_path, "property", params, *APPLICATION)
+    message = "it has no component of the kinds that they are about: ai_model."
+    (entry,) = checker.output_json()["conformanceMessages"]
+    texts = [r["message"]["text"] for r in checker.output_sarif()["runs"][0]["results"]]
+    for report in (entry["message"], " ".join(texts), *reports(checker)):
+        assert message in report
+
+
+@pytest.mark.parametrize(
+    ("kind", "edits", "entry"),
+    [
+        ("dataset", [], "A? (2): TestData, TrainingData"),
+        ("ai_model", [_set("model", name=None)], f"A? (1): {BASE}model"),
+        ("ai_model", [_drop("rel-contains")], f"A? (1): {UNREACHABLE}"),
+    ],
+)
+def test_reports_list_what_a_rule_found(
+    tmp_path: Path, reports: Reports, kind: str, edits: list[Edit], entry: str
+) -> None:
+    """The text and HTML reports list the components, or the note, of a rule."""
+    params = f"kind: {kind}, properties: [comment]"
+    checker = _check(tmp_path, "property", params, *edits)
+    for report in reports(checker):
+        assert "Missing required information in these components:" in report
+        assert entry in report
+
+
+@pytest.mark.parametrize(
+    ("provision", "listed", "sarif"),
+    [
+        ("recommendation", True, ("fail", "warning")),
+        ("permission", False, ("informational", "none")),
+    ],
+)
+def test_reports_tell_advisory_from_required_information(
+    tmp_path: Path,
+    reports: Reports,
+    provision: str,
+    listed: bool,
+    sarif: tuple[str, str],
+) -> None:
+    """What a conformant SBOM lacks is listed only if it is recommended, whether
+    the rule is about a kind of component or about all of them; the outcome is
+    given for a permission too."""
+    params = "kind: ai_model, properties: [comment]"
+    spec = _spec(tmp_path, "property", params, provision=provision)
+    attribute = ProbeRef(
+        name="require_component_attribute", params={"attribute": "version"}
+    )
+    rule = replace(spec.rules[0], number=2, probe=attribute)
+    checker = RuleBasedChecker(
+        str(AI),
+        compliance=replace(spec, rules=(*spec.rules, rule)),
+        sbom_spec="spdx3",
+    )
+    assert checker.compliant
+    assert not checker.all_components_without_info
+    for report in reports(checker):
+        assert "Missing required" not in report
+        _, *lists = report.split("Missing recommended information in")
+        assert len(lists) == listed
+        for text in ("A? (1): Model", "version ("):
+            assert (text in report) is listed
+            assert all(text in entries for entries in lists)
+    assert bool(checker.components_without_advisory_info) is listed
+    assert checker.table_elements == [("A?", False)] * 2
+    outcomes = [result["outcome"] for result in checker.output_json()["ruleResults"]]
+    assert outcomes == ["missing"] * 2
+    results = checker.output_sarif()["runs"][0]["results"]
+    assert {
+        (result["kind"], result["level"])
+        for result in results
+        if result["ruleId"].startswith("SBOM-DEMO")
+    } == {sarif}
+
+
 PROBES = [
+    ("property", f"kind: component, {VERSION}"),
     ("document_property", "properties: [createdUsing]"),
 ]
 
@@ -215,16 +537,46 @@ def test_only_spdx3(tmp_path: Path, probe: str, params: str) -> None:
     assert finding.note == "The SBOM could not be parsed."
 
 
+def test_sarif_locates_a_component_as_a_package(tmp_path: Path) -> None:
+    """A finding points at the component of the kind."""
+    params = "kind: ai_model, properties: [comment]"
+    run = _check(tmp_path, "property", params).output_sarif()["runs"][0]
+    assert run["results"][0]["locations"][0]["logicalLocations"] == [
+        {
+            "name": BASE + "model",
+            "kind": "package",
+            "properties": {"elementName": "Model"},
+        }
+    ]
+
+
+def test_element_id_does_not_widen_the_component_lists(tmp_path: Path) -> None:
+    """A rule about datasets does not list other components without the element."""
+    path = tmp_path / "demo.yaml"
+    _spec(tmp_path, "property", f"kind: ai_model, {VERSION}")
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("spec_category", "element_id: version\n    spec_category")
+    )
+    checker = RuleBasedChecker(str(AI), compliance=load_spec(path), sbom_spec="spdx3")
+    assert checker.components_without_versions
+    assert not checker.all_components_without_info
+    assert checker.compliant
+
+
 @pytest.mark.parametrize(
     ("probe", "params", "message"),
     [
+        ("property", f"kind: model, {VERSION}", "kind must be one of"),
+        ("property", f"kind: [dataset], {VERSION}", "kind must be one of"),
+        ("property", "kind: dataset, properties: []", "must be a non-empty list"),
+        ("property", "kind: dataset, properties: name", "must be a non-empty list"),
+        ("property", "kind: dataset, properties: [1]", r"names: \[1\]"),
+        ("property", "kind: dataset, properties: [ai_domain]", "'ai_domain'"),
+        ("property", "kind: dataset, properties: [packageVersion]", "'packageV"),
+        ("property", "kind: dataset, properties: [get_id]", "'get_id'"),
+        ("property", "kind: dataset, properties: [spdxId, name]", r"\['spdxId'\]"),
         ("document_property", "properties: [creationInfo]", "every element has"),
-        ("document_property", "properties: []", "must be a non-empty list"),
-        ("document_property", "properties: [1]", r"names: \[1\]"),
-        ("document_property", "properties: [name@Hash]", "have no type"),
-        ("document_property", "properties: [createdBy@Nope]", "is not an SPDX 3 type"),
-        ("document_property", "properties: [createdBy@Hash]", "cannot be of type"),
-        ("document_property", "properties: [createdBy@!Agent]", "is of that type"),
         ("document_property", "properties: [suppliedBy]", "'suppliedBy'"),
     ],
 )
