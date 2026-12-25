@@ -514,8 +514,8 @@ NTIA_ROWS = [
 ]
 FSCT3_ROWS = [
     *NTIA_ROWS[:4],
-    "All component concluded license provided?",
-    "All component copyright notice provided?",
+    "Primary component license provided?",
+    "Primary component copyright notice provided?",
     *NTIA_ROWS[4:6],
     "SBOM generation context (SBOM type) provided?",
     NTIA_ROWS[6],

@@ -2,11 +2,12 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the author, the supplier and dependencies stated as not known."""
+"""Tests for the primary component and for dependencies stated as not known."""
 
 from __future__ import annotations
 
 import json
+from html import unescape
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -24,6 +25,7 @@ from .test_probe_overrides import (
     PACKAGE,
     SPDX3,
     _add,
+    _link,
     _set,
 )
 
@@ -32,11 +34,51 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+NO_ROOT = "No root element of the SBOM is a package."
+
+
+def test_no_primary_component_on_spdx3(tmp_path: Path) -> None:
+    """The license and the copyright notice are missing if no root is a package."""
+    sbom = json.loads(SPDX3.read_text(encoding="utf-8"))
+    dataset = next(o["spdxId"] for o in sbom["@graph"] if o["type"] == PACKAGE)
+    _set("software_Sbom", rootElement=[FILE])(sbom["@graph"])
+    _link("contains", dataset, FILE)(sbom["@graph"])
+    path = tmp_path / "sbom.json"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    _check_primary(path, "spdx3", [NO_ROOT] * 2)
+
+
+def _check_primary(path: Path, sbom_spec: str, missing: list[str]) -> None:
+    """Check what misses a license and a copyright notice, for ``fsct3``."""
+    checker = SbomChecker(str(path), compliance="fsct3", sbom_spec=sbom_spec)
+    assert not checker.parsing_errors and checker.components_evaluated
+    report = checker.output_json()
+    keys = ("componentConcludedLicenses", "componentCopyrightTexts")
+    listed = [name for key in keys for name in report[key]["nonconformantComponents"]]
+    named = [name for name in missing if name != NO_ROOT]
+    assert listed == named
+    assert [report[key]["allProvided"] for key in keys] == [not missing] * 2
+    found = {
+        r["id"]: [f["name"] or f["note"] for f in r["findings"]]
+        for r in report["ruleResults"]
+        if r["outcome"] == "missing"
+    }
+    both = [n for i in ("007", "008") for n in found.get(f"BOM-FSCT2024-COMP-{i}", [])]
+    assert both == missing
+    assert checker.compliant is (not missing)
+    assert not checker.conformance_messages
+    assert (NO_ROOT in unescape(checker.output_html())) is (missing != named)
+    texts = json.dumps(checker.output_sarif()["runs"][0]["results"])
+    for what in ("license", "copyright text"):
+        passed = f"No missing primary component {what} found."
+        assert (passed in texts) is (not missing)
+
+
 def _spdx2(
     root: str, license_: str, to: str = "", dependent: str = "app"
 ) -> dict[str, Any]:
     """An SPDX 2 document that describes ``root``: a package ``app`` with a file
-    in it and a package ``lib``."""
+    in it and a package ``lib``, which has no license or copyright notice."""
     package: dict[str, Any] = {
         "versionInfo": "1",
         "supplier": "Organization: O",
@@ -58,7 +100,7 @@ def _spdx2(
         },
         "packages": [
             {"SPDXID": "SPDXRef-app", "name": "app", **package, **stated},
-            {"SPDXID": "SPDXRef-lib", "name": "lib", **package, **stated},
+            {"SPDXID": "SPDXRef-lib", "name": "lib", **package},
         ],
         "files": [
             {
@@ -86,8 +128,30 @@ def _spdx2(
     }
 
 
+@pytest.mark.parametrize(
+    ("root", "license_", "missing"),
+    [
+        ("app", "MIT", []),
+        ("app", "NONE", []),
+        ("lib", "MIT", ["lib", "lib"]),
+        ("file", "MIT", [NO_ROOT] * 2),
+    ],
+)
+def test_primary_component_on_spdx2(
+    tmp_path: Path, root: str, license_: str, missing: list[str]
+) -> None:
+    """Only the packages that the document describes need a license and a
+    copyright notice."""
+    path = tmp_path / "sbom.spdx.json"
+    path.write_text(json.dumps(_spdx2(root, license_)), encoding="utf-8")
+    _check_primary(path, "spdx2", missing)
+
+
 AUTHOR = {"ntia": "DF-006", "fsct3": "META-001"}
 SUPPLIER = {"ntia": "DF-001", "fsct3": "COMP-003"}
+LICENSE = {"fsct3": "COMP-007"}
+COPYRIGHT = {"fsct3": "COMP-008"}
+NO_LICENSE: dict[str, str | None] = {"licenseConcluded": None}
 
 # rules, creators or None, fields of the primary component, whether they pass,
 # and what the advisory is about.
@@ -116,11 +180,55 @@ SPDX2_CASES = [
         True,
         "component supplier",
     ),
+    (LICENSE, [], {**NO_LICENSE, "licenseDeclared": "MIT"}, True, ""),
+    (LICENSE, [], {**NO_LICENSE, "licenseDeclared": "NONE"}, True, ""),
+    (LICENSE, [], NO_LICENSE, False, ""),
+    (LICENSE, [], {"licenseConcluded": "", "licenseDeclared": ""}, False, ""),
+    (
+        LICENSE,
+        [],
+        {"licenseConcluded": "NOASSERTION", "licenseDeclared": "MIT"},
+        True,
+        "",
+    ),
+    (LICENSE, [], {"licenseDeclared": "NOASSERTION"}, True, ""),
+    (
+        LICENSE,
+        [],
+        {**NO_LICENSE, "licenseDeclared": "NOASSERTION"},
+        True,
+        "primary component license",
+    ),
+    (
+        LICENSE,
+        [],
+        {"licenseConcluded": "NOASSERTION"},
+        True,
+        "primary component license",
+    ),
+    (COPYRIGHT, [], {"copyrightText": None}, False, ""),
+    (COPYRIGHT, [], {"copyrightText": " "}, False, ""),
+    (
+        COPYRIGHT,
+        [],
+        {"copyrightText": "NOASSERTION"},
+        True,
+        "primary component copyright text",
+    ),
+    (
+        COPYRIGHT,
+        [],
+        {"copyrightText": "noassertion"},
+        True,
+        "primary component copyright text",
+    ),
 ]
 # rule to the JSON key and the list or flag of the checker that show its result
 SHOWN = {
     "DF-001": ("componentSuppliers", "components_without_suppliers"),
     "COMP-003": ("componentSuppliers", "components_without_suppliers"),
+    "COMP-007": ("componentConcludedLicenses", "components_without_concluded_licenses"),
+    "COMP-008": ("componentCopyrightTexts", "components_without_copyright_texts"),
 }
 
 
@@ -243,10 +351,16 @@ def test_supplier_if_the_spec_does_not_cover_the_sbom(
     assert checker.components_without_suppliers == missing
 
 
+NO_LICENSE_IRI = "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/NoAssertionLicense"
+
+
 @pytest.mark.parametrize(
     ("attribute", "edits"),
     [
         ("supplier", [_set(PACKAGE, suppliedBy=NO_ASSERTION)]),
+        ("copyright_notice", [_set(PACKAGE, software_copyrightText="NOASSERTION")]),
+        ("concluded_license", [_set("hasConcludedLicense", to=[NO_LICENSE_IRI])]),
+        ("declared_license", [_set("hasDeclaredLicense", to=[NO_LICENSE_IRI])]),
     ],
 )
 def test_attributes_on_spdx3(

@@ -305,6 +305,7 @@ def test_any_property(
 
 PARENT = "kind: ai_model, relationships: [descendantOf]"
 LICENSE = "kind: ai_model, relationships: [hasDeclaredLicense]"
+CONCLUDED = "kind: ai_model, relationships: [hasConcludedLicense]"
 LICENSING = "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/"
 ALIASES = "https://spdx.org/rdf/3.0.1/terms/Licensing/"
 LISTED = "https://spdx.org/licenses/"
@@ -346,6 +347,8 @@ def _expression(text: str) -> Edit:
             [_expression("NOASSERTION"), _link("model", "hasDeclaredLicense", "expr")],
             ["model"],
         ),
+        (LICENSE, [_link("model", "hasDeclaredLicense", LISTED + "MIT")], []),
+        (CONCLUDED, [_link("model", "hasConcludedLicense", LISTED + "MIT")], []),
         *[
             (LICENSE, [_link("model", "hasDeclaredLicense", LISTED + id_)], ["model"])
             for id_ in ("", "NONE", "NOASSERTION", "MIT.html", "MIT.json", "a/MIT")
@@ -394,6 +397,7 @@ def _inline_license(text: str) -> Edit:
         ("createdUsing", [*TOOL, _add("Tool", "tool", name="T")], True),
         ("description", [_set("doc", description="x")], True),
         ("description", [_set("sbom", description="x")], False),
+        ("dataLicense", [_set("doc", dataLicense=LISTED + "CC0-1.0")], True),
         ("dataLicense", [_set("doc", dataLicense=LICENSING + "NoneLicense")], True),
         ("dataLicense", [_set("doc", dataLicense=ALIASES + "NoAssertion")], False),
         ("dataLicense", [_set("doc", dataLicense=BASE + "ghost")], False),

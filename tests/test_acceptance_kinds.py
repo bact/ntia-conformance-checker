@@ -7,11 +7,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from ntia_conformance_checker import RuleBasedChecker
+from ntia_conformance_checker.spec_loader import SpecLoadError
 
 from .test_spdx3_probe_extensions import _any
 from .test_spdx3_probes import (
@@ -20,6 +22,7 @@ from .test_spdx3_probes import (
     CORE,
     IMPORTED,
     RULE_ID,
+    SPDX2,
     _add,
     _check,
     _failing,
@@ -31,7 +34,7 @@ from .test_spdx3_probes import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ntia_conformance_checker.spec import Acceptance
+    from ntia_conformance_checker.spec import Acceptance, Spec
 
     from .test_spdx3_probes import Edit
 
@@ -156,3 +159,64 @@ def test_component_of_two_kinds_is_accepted_or_missing(tmp_path: Path) -> None:
     checker = _accepting(tmp_path, params, BOTH, *edits)
     assert sorted(_failing(checker)) == ["app", "model"]
     assert not any(NOT_KNOWN in m for m in _messages(checker))
+
+
+_ATTRIBUTES = _any(
+    "component_attribute attribute: supplier",
+    "component_attribute attribute: version, kind: system",
+)
+_PROPERTIES = _any(
+    "relationship kind: component, relationships: [availableFrom]",
+    "property kind: system, properties: [software_packageVersion]",
+)
+_REVERSED = _any(
+    "property kind: system, properties: [software_packageVersion]",
+    "relationship kind: component, relationships: [availableFrom]",
+)
+
+
+def _overridden(tmp_path: Path, params: str, more: str = "") -> Spec:
+    """Load a rule about every component or the system, with an override."""
+    override = f"spdx3: {{ name: require_any, params: {{ {params} }}{more} }}"
+    return _spec(tmp_path, "any", _ATTRIBUTES, "[]", keys=override)
+
+
+@pytest.mark.parametrize("override", [_PROPERTIES, _REVERSED])
+def test_override_of_several_kinds(tmp_path: Path, override: str) -> None:
+    """An override about the same kinds, in any order, runs on its specification."""
+    file3 = _check(
+        tmp_path,
+        "any",
+        SUPPLIER,
+        _no_suppliers,
+        _set("app", software_packageVersion=None),
+        *_supplied(model="unknown"),
+    ).file
+    file2 = tmp_path / "sbom.spdx.json"
+    spec = _overridden(tmp_path, override, ", accept_with_advisory: [no_assertion]")
+    document = json.loads(SPDX2.read_text(encoding="utf-8"))
+    outcomes = []
+    for key in ("supplier", "versionInfo"):
+        for package in document["packages"]:
+            package.pop(key)
+        file2.write_text(json.dumps(document), encoding="utf-8")
+        checker = RuleBasedChecker(str(file2), compliance=spec, sbom_spec="spdx2")
+        outcomes.append(checker.rule_results()[RULE_ID].outcome)
+    assert outcomes == ["present", "missing"]
+    checker = RuleBasedChecker(file3, compliance=spec, sbom_spec="spdx3")
+    assert checker.rule_results()[RULE_ID].outcome == "missing"
+    assert any(NOT_KNOWN in m for m in _messages(checker))
+
+
+def test_loader_rejects_with_several_kinds(tmp_path: Path) -> None:
+    """An override about other kinds, and an acceptance that is not of the whole
+    probe or that nothing can meet, are load errors."""
+    accept = "accept_with_advisory: [imported]"
+    about = "is about 'system', but the probe is about 'component', 'system'"
+    with pytest.raises(SpecLoadError, match=about):
+        _overridden(tmp_path, _any(*["property kind: system, properties: [name]"] * 2))
+    nested = SUPPLIER.replace(", params", f", {accept}, params")
+    with pytest.raises(SpecLoadError, match="must be a mapping with a name and params"):
+        _spec(tmp_path, "any", nested)
+    with pytest.raises(SpecLoadError, match="needs a probe of SPDX 3 properties"):
+        _spec(tmp_path, "any", _ATTRIBUTES, keys=accept)

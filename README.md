@@ -68,6 +68,10 @@ Data Fields) asks for "the name of the entity that creates the SBOM data", but
 also says that the metadata "could come from [...] some third party analysis
 tool", and SPDX 2.3.1 §6.8 "Creator field" allows a tool as the only creator.
 
+For `fsct3`, a license or copyright field that is absent from the primary
+component of an SPDX 2 SBOM is still missing. Only a `NOASSERTION` that is written
+in the field is read as "no assertion".
+
 In addition to information similar to NTIA minimum elements,
 FSCT3 requires these Baseline Attributes as part of its "minimum expected":
 
@@ -82,11 +86,20 @@ Where the FSCT3 checks differ from FSCT3 "minimum expected":
   completeness for the primary component and its direct dependencies; neither
   the relationships of each component nor completeness is checked.
 - Not checked: "Cryptographic Hash" (FSCT 3rd ed. §2.2.2.5).
-- Stricter: license and copyright notice are checked for every component;
-  clause 2.2.2.7 "License" and clause 2.2.2.8 "Copyright Notice" expect them
-  for the primary component only.
 - Stricter: SBOM type is recommended; §2.2.1.3 "Type" calls it optional and an
   aspirational goal. An SBOM without a type can conform.
+
+`fsct3` asks for the license and the copyright notice of the primary component
+only (FSCT 3rd ed. §2.2.2.7 "License" and §2.2.2.8 "Copyright Notice", Minimum
+Expected). That is each package that is a root of the SBOM: on SPDX 2, one that
+the document `DESCRIBES`; on SPDX 3, a `rootElement` of the `SpdxDocument` or of
+an SBOM that is its root, or the `to` of a relationship from the document. An
+SBOM without such a package is missing both. The reports of `fsct3`, JSON
+`componentConcludedLicenses` and `componentCopyrightTexts` included, and the
+lists `components_without_concluded_licenses` and
+`components_without_copyright_texts` of the checker, are about primary components
+only; the methods `get_components_without_concluded_licenses()` and
+`get_components_without_copyright_texts()` still give every component.
 
 `fsct3` requires a unique identifier (FSCT 3rd ed. §2.2.2.4 "Unique
 Identifier").
@@ -110,6 +123,14 @@ on SPDX 2:
   neither defines nor imports. If a supplier or the author is only an imported
   agent, an advisory message says that its name is not in the document and was
   not verified.
+- License (`fsct3`): a declared or a concluded license counts, as FSCT 3rd ed.
+  §2.2.2.7 "License" expects "license information" at the minimum. The SBOM
+  must define or import the license, unless it is a license on the SPDX
+  License List, given by its IRI, or `NoneLicense`. An element of another type,
+  or `NoneElement`, is no license.
+- No assertion: `fsct3` accepts it for the license and the copyright notice, and
+  names the components in an advisory message (FSCT 3rd ed. §2.3.1 "Unknown
+  Component Attributes", Minimum Expected).
 - No assertion of a supplier: FSCT 3rd ed. §2.3.1 lets an SBOM state it, but SPDX
   3.0.1 has no way to encode it. `suppliedBy` takes an `Agent`, which
   `NoAssertionElement` is not (Core/Properties/suppliedBy,
@@ -124,11 +145,16 @@ On an SPDX 2 SBOM, `ntia` and `fsct3` count these:
 - Author: one creator must be a `Person` or an `Organization` with a name that is
   not `NOASSERTION`. An SBOM whose creators are all a `Tool` has no author, as
   explained above.
-- `NOASSERTION`: `fsct3` accepts it for the supplier, and names the components in
-  an advisory message. For `ntia`, such a supplier is still missing. A supplier
-  that is a `Person` or an `Organization` with the name `NOASSERTION` is read in
-  the same way.
-- An absent field is missing, not "no assertion".
+- License (`fsct3`): a declared or a concluded license of the package counts, and
+  so does `NONE` (SPDX 2.3.1 §7.13 "Concluded license field", §7.15 "Declared
+  license field").
+- `NOASSERTION`: `fsct3` accepts it for the supplier, the license and the
+  copyright notice, and names the components in an advisory message. For `ntia`,
+  such a supplier is still missing. A supplier that is a `Person` or an
+  `Organization` with the name `NOASSERTION` is read in the same way.
+- An absent field is missing, not "no assertion". This is the reading of this
+  checker: SPDX 2.3.1 says that an absent license or copyright text "implies an
+  equivalent meaning to NOASSERTION".
 
 On SPDX 2 and SPDX 3, a dependency relationship to `NOASSERTION` or
 `NoAssertionElement` states that the dependencies are not known. It provides the

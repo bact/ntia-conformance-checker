@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning][semver].
     an element that the SBOM imports (`imported`)
   - `agent_types` in `require_document_attribute`: the types of author that count,
     `Person` or `Organization`
+  - `declared_license`, an `attribute` of `require_component_attribute`, also in
+    `BaseChecker.components_without_declared_licenses`
+  - `kind: system` in `require_component_attribute`: only the primary components,
+    on SPDX 2 too
 
 ### Changed
 
@@ -73,8 +77,8 @@ and this project adheres to [Semantic Versioning][semver].
   `fsct3-min` passes no SPDX 2 SBOM. FSCT 3rd ed. §2.2.1.1
   "Author Name" says "not the tool"; for `ntia` this is the reading of this
   checker, on SPDX 2 and SPDX 3, as NTIA 2021 says that the metadata "could come
-  from [...] some third party analysis tool" (IV. Minimum Elements > Data Fields)
-  ([#NNN])
+  from [...] some third party analysis tool" (IV. Minimum Elements > Data Fields).
+  An absent license or copyright field is still missing for `fsct3` ([#NNN])
 - Verdicts change for `ntia` and `fsct3` on SPDX 3 ([#NNN]):
   - A supplier (`suppliedBy`) or author (`createdBy`) must be an agent that the
     SBOM defines, with a name that is not blank or `NOASSERTION`, or one that it
@@ -85,23 +89,41 @@ and this project adheres to [Semantic Versioning][semver].
   - An agent with a name that a component is `availableFrom` counts as its
     supplier; for `ntia`, so does `originatedBy`
   - For `fsct3`, a `SoftwareAgent` is not an author
-  - For `fsct3`, an `availableFrom` relationship to `NoAssertionElement` passes,
-    with an advisory message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes")
+  - For `fsct3`, a license or copyright notice stated as "no assertion", or an
+    `availableFrom` relationship to `NoAssertionElement`, passes, with an advisory
+    message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes")
   - SPDX 3.0.1 has no way to state a supplier as "no assertion", as FSCT 3rd ed.
     §2.3.1 allows: `suppliedBy` takes an `Agent`, which `NoAssertionElement` is not
     (Core/Properties/suppliedBy, Core/Individuals/NoAssertionElement), and an
     absent supplier has no default meaning. So for `fsct3` the supplier is missing.
     This is a gap between FSCT and SPDX 3, and may change if SPDX gets a way to
     state it; until then, name the supplier
+  - For `fsct3`, a declared license counts as a concluded one does. A license must
+    be one that the SBOM defines or imports, one on the SPDX License List, or
+    `NoneLicense`; not an undefined IRI, an element that is not a license, or the
+    component itself (FSCT 3rd ed. §2.2.2.7 "License")
 - Verdicts also change for `ntia` and `fsct3` on SPDX 2 ([#NNN]):
-  - For `fsct3`, a supplier stated as `NOASSERTION` passes, with an advisory
-    message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes"). For `ntia`, a
-    supplier of `NOASSERTION` is still missing
+  - For `fsct3`, a declared license counts as a concluded one does (FSCT 3rd ed.
+    §2.2.2.7 "License")
+  - For `fsct3`, a supplier, license or copyright notice stated as `NOASSERTION`
+    passes, with an advisory message (FSCT 3rd ed. §2.3.1 "Unknown Component
+    Attributes"). For `ntia`, a supplier of `NOASSERTION` is still missing
   - A supplier that is a `Person` or an `Organization` with the name `NOASSERTION`
     is read as `NOASSERTION`: missing for `ntia`, and an advisory for `fsct3`
   - `doc_author`, the `components_without_*` lists and the JSON report agree with
     these results. The method `check_author()` still says only whether there is
     any creator, a tool included
+- `fsct3` requires a license and a copyright notice of the primary component
+  only, i.e. of each package that is a root of the SBOM, on SPDX 2 and SPDX 3. If
+  no root is a package, both are missing (FSCT 3rd ed. §2.2.2.7 "License",
+  §2.2.2.8 "Copyright Notice", Minimum Expected). This changes verdicts. The rows
+  are now "Primary component license provided?" and "Primary component copyright
+  notice provided?", and the lists of missing information name `license` and
+  `copyright text`. `components_without_concluded_licenses`,
+  `components_without_copyright_texts`, and JSON `componentConcludedLicenses` and
+  `componentCopyrightTexts` have primary components only; the methods
+  `get_components_without_concluded_licenses()` and
+  `get_components_without_copyright_texts()` still give every component ([#NNN])
 - For `ntia` and `fsct3`, an advisory message names the components whose
   dependencies are stated as not known, by a dependency relationship to
   `NOASSERTION` or `NoAssertionElement`. Such a relationship provides the
@@ -186,8 +208,12 @@ and this project adheres to [Semantic Versioning][semver].
   is checked on each of them, and "SBOM generation context (SBOM type)
   provided?" is true only when every `Sbom` has a type ([#509])
 - The `Licensing/None` and `Licensing/NoAssertion` IRIs, which the SPDX 3.0.1
-  model says are the same as `NoneLicense` and `NoAssertionLicense`, are no longer
-  missing elements ([#NNN])
+  model says are the same as `NoneLicense` and `NoAssertionLicense`, are read
+  as such, not as missing elements. A `hasConcludedLicense` to
+  `Licensing/NoAssertion` was taken as a license and is now "no assertion", which
+  `fsct3` accepts with an advisory message; one to `Licensing/None` still counts,
+  as a statement that there is no license. `bsi` is unchanged: it accepts only a
+  license expression ([#NNN])
 - `https://spdx.org/`, which the SPDX 3.0.1 model says is the same as
   `SpdxOrganization`, is read as such, not as a missing element ([#NNN])
 

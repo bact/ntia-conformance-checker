@@ -56,6 +56,11 @@ class NullAdapter(SbomAdapter):
     ) -> list[tuple[str, str]]:
         return []
 
+    def get_components_without_declared_licenses(
+        self, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        return []
+
     def get_components_without_copyright_texts(
         self, reachable_ids: set[str]
     ) -> list[tuple[str, str]]:

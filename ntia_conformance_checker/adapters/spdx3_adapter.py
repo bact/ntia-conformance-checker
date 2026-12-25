@@ -4,6 +4,7 @@
 
 """SPDX 3.x specific data extraction adapter."""
 
+import re
 from collections.abc import Iterator, Sequence
 from functools import cached_property
 from typing import Any, Union
@@ -20,10 +21,10 @@ from ntia_conformance_checker.graph_utils import (
 )
 from ntia_conformance_checker.model import ElementPattern, RelationshipPattern
 from ntia_conformance_checker.spdx3_utils import (
-    SPDX3_INDIVIDUAL_ALIASES,
     SPDX3_INDIVIDUAL_ELEMENT_IRIS,
     SPDX3_KIND_CLASSES,
     SPDX3_NONE_AND_NOASSERTION_IRIS,
+    SPDX3_NOT_LICENSE_IRIS,
     get_all_packages,
     get_spdx3_element_id,
     get_spdx3_element_types,
@@ -46,10 +47,27 @@ from .spdx3_values import (
     is_blank_license_expression,
 )
 
+# Relationships to a license (SPDX 3.0.1 Core/Vocabularies/RelationshipType).
+_LICENSE_RELATIONSHIPS = frozenset({"hasConcludedLicense", "hasDeclaredLicense"})
+
 # Element ids to the properties and the relationships that state them.
 _NO_ASSERTION_SOURCES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "supplier": (("suppliedBy",), ()),
+    "concluded_license": ((), ("hasConcludedLicense",)),
+    "declared_license": ((), ("hasDeclaredLicense",)),
+    "copyright_notice": (("software_copyrightText",), ()),
 }
+
+# IRI of a license on the SPDX License List: "the canonical identifier is
+# translated to a URI in RDF documents" (SPDX 3.0.1 Annex B "SPDX license
+# expressions"). Whether the list has the identifier is not checked. The
+# address of a page of the list (.html, .json) does not identify a license, and
+# NONE and NOASSERTION are not on the list.
+_LISTED_LICENSE_IRI = re.compile(
+    r"https?://spdx\.org/licenses/"
+    r"(?!(?:NONE|NOASSERTION)$)(?!.*\.(?:html|json)$)[A-Z0-9.+-]+",
+    re.IGNORECASE,
+)
 
 # Properties for which the checker reads NOASSERTION as no value.
 _NOASSERTION_PROPERTIES = frozenset(
@@ -193,16 +211,31 @@ class Spdx3Adapter(SbomAdapter):
     def get_components_without_concluded_licenses(
         self, reachable_ids: set[str]
     ) -> list[tuple[str, str]]:
-        has_concluded_license_ids: set[str] = {
+        """
+        Retrieve components missing a concluded license.
+
+        Any reference that is not blank counts as a license, also one that the
+        document does not define. :meth:`get_components_without_relationships`
+        is stricter: the license must be defined, imported or listed.
+        """
+        return self._components_without_license("hasConcludedLicense", reachable_ids)
+
+    def get_components_without_declared_licenses(
+        self, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        return self._components_without_license("hasDeclaredLicense", reachable_ids)
+
+    def _components_without_license(
+        self, relationship: str, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        """Retrieve components without a relationship of a type to a license that
+        is not blank."""
+        has_license_ids: set[str] = {
             from_id
             for from_id, to_ids in iter_relationships_by_type(
-                self.object_set, "hasConcludedLicense"
+                self.object_set, relationship
             )
-            # The alias of NoAssertionLicense counts as a license here
-            if any(
-                to_id in SPDX3_INDIVIDUAL_ALIASES or not self._is_blank_license(to_id)
-                for to_id in to_ids
-            )
+            if any(not self._is_blank_license(to_id) for to_id in to_ids)
         }
 
         return [
@@ -213,7 +246,7 @@ class Spdx3Adapter(SbomAdapter):
                 "spdxId",
                 reachable_ids,
             )
-            if spdx_id not in has_concluded_license_ids
+            if spdx_id not in has_license_ids
         ]
 
     def get_components_without_copyright_texts(
@@ -284,23 +317,43 @@ class Spdx3Adapter(SbomAdapter):
             or self.object_set.find_by_id(spdx_id) is not None
         )
 
-    def _refers_to_something(self, ref: object) -> bool:
+    def _may_be_license(self, ref: object) -> bool:
+        """Check that a reference is to an element that the document defines as
+        a license (SPDX 3.0.1 SimpleLicensing/Classes/AnyLicenseInfo), or to
+        one that it does not define and that the model does not say is another."""
+        element = self._resolve(ref)[0]
+        if element is None:
+            return get_spdx3_element_id(ref) not in SPDX3_NOT_LICENSE_IRIS
+        return isinstance(element, spdx3.simplelicensing_AnyLicenseInfo)
+
+    def _refers_to_something(self, ref: object, is_license: bool = False) -> bool:
         """
         Check if a reference to an element says something.
 
         Args:
             ref: The reference: an element or its IRI.
+            is_license: Whether the element must be a license (see
+                ``_may_be_license``). The IRI of a license on the SPDX License
+                List, recognized by its form, then counts without a definition:
+                the list identifies the license (SPDX 3.0.1
+                ExpandedLicensing/Classes/ListedLicense, Annex B "SPDX license
+                expressions").
 
         Returns:
-            bool: True if the document defines or imports the element (but
-                see :meth:`without_imported`)
-                and it is not a no-assertion individual or a blank license
-                expression. The none individuals count, as they state that there
-                is none.
+            bool: True if the document defines or imports the element (but see
+                :meth:`without_imported`), or it is a listed license, and it is
+                not a no-assertion individual or a blank license expression.
+                The none individuals count, as they state that there is none;
+                for a license, only ``NoneLicense`` does.
         """
+        if is_license and not self._may_be_license(ref):
+            return False
         ref_id = get_spdx3_element_id(ref)
-        # An element can also be nested in another object
-        found = isinstance(ref, spdx3.Element) or self._is_known(ref_id)
+        found = (
+            isinstance(ref, spdx3.Element)  # Also one nested in another object
+            or self._is_known(ref_id)
+            or (is_license and bool(_LISTED_LICENSE_IRI.fullmatch(ref_id)))
+        )
         return found and not (
             self._is_blank_license(ref_id) or is_blank_license_expression(ref)
         )
@@ -380,11 +433,14 @@ class Spdx3Adapter(SbomAdapter):
         prop, _ = split_spdx3_path_segment(segment)
         classes = get_spdx3_object_properties().get(prop, ())
         if any(issubclass(cls, spdx3.Element) for cls in classes):
+            is_license = all(
+                issubclass(cls, spdx3.simplelicensing_AnyLicenseInfo) for cls in classes
+            )
             refs = _as_list(value)
             if all(issubclass(cls, spdx3.Agent) for cls in classes):
                 none = SPDX3_NONE_AND_NOASSERTION_IRIS
                 refs = [r for r in refs if get_spdx3_element_id(r) not in none]
-            value = [r for r in refs if self._refers_to_something(r)]
+            value = [r for r in refs if self._refers_to_something(r, is_license)]
         return _is_stated(value, noassertion)
 
     def get_components_of_kind(
@@ -428,13 +484,16 @@ class Spdx3Adapter(SbomAdapter):
                 for to_id in to_ids:
                     yield rel, from_id, to_id
 
-    def _says_something(self, from_id: str, to_id: str) -> bool:
+    def _says_something(
+        self, rel: spdx3.Relationship, from_id: str, to_id: str
+    ) -> bool:
         """Check if a relationship is between two different elements that say
         something; see ``_refers_to_something``."""
+        is_license = _local_name(rel.relationshipType) in _LICENSE_RELATIONSHIPS
         return (
             from_id != to_id
             and self._refers_to_something(from_id)
-            and self._refers_to_something(to_id)
+            and self._refers_to_something(to_id, is_license)
         )
 
     def _matches(self, spdx_id: str, pattern: ElementPattern) -> bool:
@@ -447,8 +506,8 @@ class Spdx3Adapter(SbomAdapter):
 
         Returns:
             bool: True if the document defines the element and it satisfies
-                every condition. Nothing says what an imported element or a none
-                individual is, so they match no pattern.
+                every other condition. Nothing says what an imported element, a listed
+                license or a none individual is, so they match no pattern.
         """
         element = self.object_set.find_by_id(spdx_id)
         types = get_spdx3_element_types()
@@ -464,8 +523,8 @@ class Spdx3Adapter(SbomAdapter):
         target = pattern.target
         related_ids = {
             from_id
-            for _, from_id, to_id in self._links(pattern.relationships)
-            if self._says_something(from_id, to_id)
+            for rel, from_id, to_id in self._links(pattern.relationships)
+            if self._says_something(rel, from_id, to_id)
             and (target is None or self._matches(to_id, target))
         }
         return [

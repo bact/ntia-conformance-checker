@@ -263,6 +263,19 @@ _REJECTED = {
         "",
         "rule 'demo-b' reads 'author' in a",
     ),
+    "same element, another kind": (
+        _supplier(),
+        _supplier().replace("supplier }", "supplier, kind: system }"),
+        "",
+        "rule 'demo-b' reads 'supplier' too, of kind 'system', not 'component'",
+    ),
+    "not a kind of SPDX 2": (
+        _supplier().replace("supplier }", "supplier, kind: dataset }"),
+        _author(),
+        "",
+        "probe 'require_component_attribute': kind must be one of ['component', "
+        "'system']; got 'dataset'",
+    ),
     "second override": (
         _supplier(f"spdx2: {PROPERTY % 'name'}, spdx3: {SUPPLIER}"),
         _author(),
@@ -615,6 +628,8 @@ SUPPLIED_BY = NTIA_SUPPLIER | FSCT_SUPPLIER
 NTIA_AUTHOR = {"ntia": "DF-006"}
 FSCT_AUTHOR = {"fsct3": "META-001"}
 CREATED_BY = NTIA_AUTHOR | FSCT_AUTHOR
+LICENSE = {"fsct3": "COMP-007"}
+COPYRIGHT = {"fsct3": "COMP-008"}
 DEPENDENCY = {"ntia": "DF-005", "fsct3": "COMP-006"}
 NOT_KNOWN = 'stated as not known ("no assertion")'
 IMPORTED_ONLY = (
@@ -624,6 +639,7 @@ IMPORTED_ONLY = (
 # The fixture without a supplier or originator, without licenses, and without
 # relationships to parts.
 no_suppliers = _set(PACKAGE, suppliedBy=None, originatedBy=None)
+NO_LICENSES = [_drop("hasDeclaredLicense"), _drop("hasConcludedLicense")]
 no_parts = _drop("contains")
 FROM_UNKNOWN = [no_suppliers, _link("availableFrom", NO_ASSERTION)]
 # A second component, that misses all but its name and version.
@@ -644,10 +660,21 @@ def _available(name: str | None, type_: str = "Organization") -> list[Edit]:
     return [no_suppliers, agent, _link("availableFrom", UNDEFINED)]
 
 
+def _expression(text: str) -> list[Edit]:
+    """Make a license expression the only license."""
+    expression = {"simplelicensing_licenseExpression": text}
+    return [
+        *NO_LICENSES,
+        _add("simplelicensing_LicenseExpression", **expression),
+        _link("hasDeclaredLicense", UNDEFINED),
+    ]
+
+
 # The fixture: the Organization is supplier and originator, the author is the
 # Person, and the dataset, which is the root, has a declared and a concluded
 # license. case: (rules, edits, whether they pass, end of the advisory)
 CASES: list[tuple[dict[str, str], list[Edit], bool, str]] = [
+    (SUPPLIED_BY | CREATED_BY | LICENSE | COPYRIGHT | DEPENDENCY, [], True, ""),
     (SUPPLIED_BY, [_supplied(UNDEFINED)], False, ""),
     (SUPPLIED_BY, [_set("Organization", name=None)], False, ""),
     (SUPPLIED_BY, [no_suppliers], False, ""),
@@ -661,6 +688,19 @@ CASES: list[tuple[dict[str, str], list[Edit], bool, str]] = [
     (SUPPLIED_BY, [_set("Organization", name="NOASSERTION")], False, ""),
     (NTIA_SUPPLIER, FROM_UNKNOWN, False, ""),
     (FSCT_SUPPLIER, FROM_UNKNOWN, True, f"{NOT_KNOWN}: {DATASET}"),
+    (
+        FSCT_SUPPLIER,
+        [*FROM_UNKNOWN, *WITH_LIB, _set("software_Package", suppliedBy=ORG)],
+        True,
+        f"{NOT_KNOWN}: {DATASET}",
+    ),
+    (
+        FSCT_SUPPLIER,
+        [*FROM_UNKNOWN, *WITH_LIB, _link("availableFrom", NO_ASSERTION, LIB)],
+        True,
+        f"{NOT_KNOWN}: {DATASET}, lib",
+    ),
+    (SUPPLIED_BY, [*WITH_LIB], False, ""),
     # The originator is a supplier for NTIA only
     (NTIA_SUPPLIER, [_set(PACKAGE, suppliedBy=None)], True, ""),
     (FSCT_SUPPLIER, [_set(PACKAGE, suppliedBy=None)], False, ""),
@@ -726,6 +766,55 @@ CASES: list[tuple[dict[str, str], list[Edit], bool, str]] = [
     (CREATED_BY, [_set("Person", type="Agent")], True, ""),
     (NTIA_AUTHOR, [_set("Person", type="SoftwareAgent")], True, ""),
     (FSCT_AUTHOR, [_set("Person", type="SoftwareAgent")], False, ""),
+    # License
+    (LICENSE, [_drop("hasConcludedLicense")], True, ""),
+    (LICENSE, [_drop("hasDeclaredLicense")], True, ""),
+    (LICENSE, NO_LICENSES, False, ""),
+    (LICENSE, _expression("MIT"), True, ""),
+    (LICENSE, _expression("NOASSERTION"), True, f"{NOT_KNOWN}: {DATASET}"),
+    (
+        LICENSE,
+        [_drop("hasDeclaredLicense"), _link("hasDeclaredLicense", NO_LICENSE)],
+        True,
+        "",
+    ),
+    (LICENSE, _expression(" "), False, ""),
+    *[
+        (LICENSE, [*NO_LICENSES, _link("hasDeclaredLicense", to)], passes, advisory)
+        for to, passes, advisory in (
+            (UNDEFINED, False, ""),
+            (FILE, False, ""),
+            (PERSON, False, ""),
+            (NONE_ELEMENT, False, ""),
+            (SPDX_ORG, False, ""),
+            (TERMS + "ExpandedLicensing/NoneLicense", True, ""),
+            ("https://spdx.org/licenses/MIT", True, ""),
+            (NO_LICENSE, True, f"{NOT_KNOWN}: {DATASET}"),
+        )
+    ],
+    (
+        LICENSE,
+        [*NO_LICENSES, imported, _link("hasDeclaredLicense", UNDEFINED)],
+        True,
+        "",
+    ),
+    # Copyright notice
+    (COPYRIGHT, [_set(PACKAGE, software_copyrightText=None)], False, ""),
+    (COPYRIGHT, [_set(PACKAGE, software_copyrightText=" ")], False, ""),
+    (COPYRIGHT, [_set(PACKAGE, software_copyrightText="NONE")], True, ""),
+    (
+        COPYRIGHT,
+        [_set(PACKAGE, software_copyrightText="NOASSERTION")],
+        True,
+        f"{NOT_KNOWN}: {DATASET}",
+    ),
+    # Only the primary component needs a license and a copyright notice
+    (
+        LICENSE | COPYRIGHT,
+        [*WITH_LIB, _set("software_Package", suppliedBy=ORG)],
+        True,
+        "",
+    ),
     # Dependencies
     (DEPENDENCY, [no_parts], False, ""),
     (DEPENDENCY, [no_parts, _link("dependsOn", NONE_ELEMENT)], True, ""),
@@ -749,6 +838,8 @@ def _advisory(rule_id: str, advisory: str) -> str:
 _LISTS = {
     "DF-001": "componentSuppliers",
     "COMP-003": "componentSuppliers",
+    "COMP-007": "componentConcludedLicenses",
+    "COMP-008": "componentCopyrightTexts",
 }
 _FLAGS = {
     "DF-005": "dependencyRelationshipsProvided",
@@ -856,3 +947,31 @@ def test_no_assertion_in_any_probe(
     expected = f"Advisory: demo-a {NOT_KNOWN} (SBOM-DEMO-C-001), for these "
     expected += f"components: {names}."
     assert messages == [expected][: bool(names)]
+
+
+@pytest.mark.parametrize(
+    ("sbom", "sbom_spec"),
+    [
+        (DATA / "missing_concluded_license/SPDXJSONExample-v2.3.spdx.json", "spdx2"),
+        (DATA / "bsi/missing_concluded_license.json", "spdx3"),
+    ],
+)
+def test_fsct3_calls_the_license_rule_by_its_clause(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], sbom: Path, sbom_spec: str
+) -> None:
+    """The text and HTML reports say "license", as FSCT 3rd ed. §2.2.2.7 does,
+    in the table and in the list of missing information."""
+    if sbom_spec == "spdx2":  # Its packages have a declared license
+        text = sbom.read_text(encoding="utf-8")
+        sbom = tmp_path / "sbom.spdx.json"
+        text = re.sub(r'"licenseDeclared"\s*:\s*"[^"]*"\s*,', "", text)
+        sbom.write_text(text, encoding="utf-8")
+    checker = SbomChecker(str(sbom), compliance="fsct3", sbom_spec=sbom_spec)
+    assert checker.components_without_concluded_licenses
+    assert "concluded_license" in dict(checker.all_components_without_info)
+    checker.print_table_output(verbose=True)
+    checker.print_components_missing_info()
+    for report in (capsys.readouterr().out, unescape(checker.output_html())):
+        assert "Primary component license provided?" in report
+        assert "\nlicense (" in report or "<li>license (" in report
+        assert "concluded" not in report.replace(str(sbom), "")

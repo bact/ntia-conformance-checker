@@ -148,6 +148,19 @@ class SbomAdapter(ABC):
         """
 
     @abstractmethod
+    def get_components_without_declared_licenses(
+        self, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve components missing a declared license.
+
+        Returns:
+            list[tuple[str, str]]: A list of tuples of the form
+            (component_name, spdx_id). Consumers should extract the
+            preferred value (name or SPDX ID) as needed.
+        """
+
+    @abstractmethod
     def get_components_without_copyright_texts(
         self, reachable_ids: set[str]
     ) -> list[tuple[str, str]]:
@@ -278,7 +291,7 @@ class SbomAdapter(ABC):
 
         Returns:
             SbomAdapter: The adapter. An element counts only if the SBOM or the
-                SPDX 3 model defines it.
+                SPDX 3 model defines it, or it is a listed license.
 
         Raises:
             ValueError: If the SBOM is not SPDX 3.

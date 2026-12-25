@@ -73,6 +73,11 @@ SPDX3_INDIVIDUAL_ELEMENT_IRIS: frozenset[str] = (
     | _with_aliases(spdx3.Organization.NAMED_INDIVIDUALS.values())
 )
 
+#: The individuals above that are not a license, as those of Core/Individuals.
+SPDX3_NOT_LICENSE_IRIS: frozenset[str] = SPDX3_INDIVIDUAL_ELEMENT_IRIS - _with_aliases(
+    _LICENSE_INDIVIDUALS.values()
+)
+
 #: SPDX 3.0.1 relationship type names (Core/Vocabularies/RelationshipType).
 SPDX3_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
     spdx3.RelationshipType.NAMED_INDIVIDUALS

@@ -195,14 +195,14 @@ def _acceptance_problem(ref: ProbeRef) -> str:
 def _reading(probe: ProbeRef) -> tuple[object, ...]:
     """Get what decides, besides the ``attribute``, what a probe finds: its other
     params, and, if it is about components, what it accepts."""
-    params = {k: v for k, v in probe.params.items() if k != "attribute"}
+    params = {k: v for k, v in probe.params.items() if k not in ("attribute", "kind")}
     types = params.get("agent_types")
     if isinstance(types, (list, tuple)):  # Their order says nothing
         params["agent_types"] = sorted(types, key=str)
     return params, probe.component_kinds and set(probe.accept_with_advisory)
 
 
-def _other_params_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
+def _other_kind_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
     """
     Find a rule that reads the same element in another way.
 
@@ -213,15 +213,21 @@ def _other_params_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
 
     Returns:
         str: The problem with the first other rule whose ``probe`` reads the
-            same ``attribute`` with other params or with another
-            ``accept_with_advisory``; empty if there is none, or
+            same ``attribute`` of another kind of component, with other params
+            or with another ``accept_with_advisory``; empty if there is none, or
             ``probe`` reads no ``attribute``.
     """
-    attribute = probe.params.get("attribute")
+    attribute, kinds = probe.params.get("attribute"), probe.component_kinds
     for other in spec.rules:
         if attribute is None or other is rule or other.probe is None:
             continue
         reads = other.probe.params.get("attribute")
+        if reads == attribute and other.probe.component_kinds != kinds:
+            return (
+                f"rule {other.slug!r} reads {attribute!r} too, of kind "
+                f"{_kinds_text(other.probe)}, not {_kinds_text(probe)}; "
+                f"reports show one result for an element"
+            )
         if reads == attribute and _reading(other.probe) != _reading(probe):
             return (
                 f"rule {other.slug!r} reads {attribute!r} too, with other params or "
@@ -271,10 +277,10 @@ def probe_problem(spec: Spec, rule: SpecRule) -> str:
             it has no overrides, runs (the rule is active), differs from the
             probe and is about what the probe is about. Reports show one
             result for an element, so the rules whose ``probe`` reads the same
-            ``attribute`` have the same override for a specification, the same
-            params and the same ``accept_with_advisory``, and no
-            ``require_any`` or override that runs on it reads the
-            ``attribute``. A probe with
+            ``attribute`` have the same override for a specification and are
+            about the same kind of component, with the same params and
+            ``accept_with_advisory``, and no ``require_any`` or
+            override that runs on it reads the ``attribute``. A probe with
             ``accept_with_advisory`` fits :func:`_acceptance_problem`. A probe
             that reads SPDX 3 only does not run on another specification.
     """
@@ -284,7 +290,7 @@ def probe_problem(spec: Spec, rule: SpecRule) -> str:
         problem = _acceptance_problem(ref)
         if problem:
             return problem
-    problem = _other_params_problem(spec, rule, rule.probe)
+    problem = _other_kind_problem(spec, rule, rule.probe)
     if problem:
         return problem
     for sbom_spec in rule.probe.overrides:

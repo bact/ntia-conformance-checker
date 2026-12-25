@@ -198,13 +198,40 @@ def test_far_end(tmp_path: Path, params: str, edits: list[Edit], passes: bool) -
     assert _failing(checker) == ([] if passes else ["dataset"])
 
 
+ORG = BASE + "org"
 MIT = LISTED + "MIT"
+UNDEFINED = BASE + "undefined"
+OR_LATER = "expandedlicensing_OrLaterOperator"
 WITH_ADDITION = "expandedlicensing_WithAdditionOperator"
+LICENSE_SET = "expandedlicensing_ConjunctiveLicenseSet"
 
 
 @pytest.mark.parametrize(
     ("type_", "prop", "value", "passes"),
     [
+        *[
+            (type_, prop, value, passes)
+            for type_, prop, defined in (
+                ("software_Snippet", "software_snippetFromFile", BASE + "file"),
+                ("Annotation", "subject", BASE + "model"),
+                ("software_File", "originatedBy", [ORG]),
+                (LICENSE_SET, "expandedlicensing_member", [MIT, UNDEFINED]),
+                (OR_LATER, "expandedlicensing_subjectLicense", MIT),
+                (WITH_ADDITION, "expandedlicensing_subjectExtendableLicense", MIT),
+            )
+            for value, passes in (
+                (defined, True),
+                ([UNDEFINED] if isinstance(defined, list) else UNDEFINED, False),
+                (
+                    (
+                        [BASE + "imported"]
+                        if isinstance(defined, list)
+                        else BASE + "imported"
+                    ),
+                    True,
+                ),
+            )
+        ],
         # An addition is not a license, and the subject of an annotation is not one
         (WITH_ADDITION, "expandedlicensing_subjectAddition", MIT, False),
         ("Annotation", "subject", MIT, False),

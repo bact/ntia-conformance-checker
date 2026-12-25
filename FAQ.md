@@ -44,8 +44,9 @@ written from the child's side, such as `CONTAINED_BY` (clause 11.1, Table
 *Traversal.* From the roots, the checker goes from parent to child, walking
 each followed type along its written direction (A to B) or against it (B to
 A). "None" and "no assertion" values (SPDX 2 `NONE`, `NOASSERTION`; SPDX 3
-`NoneElement`, `NoAssertionElement`, `NoneLicense`, `NoAssertionLicense`)
-are never walked through; `SpdxOrganization` is.
+`NoneElement`, `NoAssertionElement`, `NoneLicense`, `NoAssertionLicense`, and
+the `Licensing/None` and `Licensing/NoAssertion` aliases of the last two) are
+never walked through; `SpdxOrganization`, or its alias `https://spdx.org/`, is.
 
 Roots:
 

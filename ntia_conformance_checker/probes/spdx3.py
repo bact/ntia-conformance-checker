@@ -382,6 +382,15 @@ def require_relationship(
     defines or imports. ``NoneElement`` and ``NoneLicense`` count too, as they
     state that there is none; no-assertion values do not.
 
+    The ``to`` of a ``hasDeclaredLicense`` or ``hasConcludedLicense`` must be a
+    license: not ``NoneElement``, ``SpdxOrganization``, or an element that the
+    document defines as another type than ``simplelicensing_AnyLicenseInfo``. It
+    need not be defined if it is on the SPDX License List, whose licenses have an IRI,
+    e.g. ``https://spdx.org/licenses/MIT`` (SPDX 3.0.1
+    ExpandedLicensing/Classes/ListedLicense, Annex B "SPDX license
+    expressions"). The IRI is recognized by its form; whether the list has the
+    license is not checked. A license expression that is blank or
+    ``NOASSERTION`` does not count.
 
     The params but ``kind`` are the pattern of a relationship, and ``target`` is
     the pattern of the element at the other end, with at least one of the keys:
@@ -393,8 +402,8 @@ def require_relationship(
 
     All conditions must hold for the same relationship and the same element.
     With ``target``, the element must be defined in the document: an imported
-    element and the none individuals do not count then, as nothing says what
-    they are or have.
+    element, a listed license that is not defined and the none individuals do
+    not count then, as nothing says what they are or have.
 
     Args:
         checker: the running checker instance.

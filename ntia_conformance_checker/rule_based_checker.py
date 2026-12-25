@@ -330,9 +330,10 @@ class RuleBasedChecker(BaseChecker):
         element, is filled before the rules are evaluated, for every component.
         For an element that a rule read, it takes the findings of the rule, so
         that the lists of missing information and the JSON report agree with the
-        rule result: a rule can have an override of its probe, or accept "no
-        assertion". The SBOM types are what the document states, not a flag, so
-        they are left as they are.
+        rule result: a rule can have an override of its probe, be about one kind
+        of component, or accept "no assertion". A finding about the document has
+        its note as name and ``document`` as ID. The SBOM types are what the
+        document states, not a flag, so they are left as they are.
         """
         adopted = False
         for rule in self._spec.active_rules(self._maturity):
@@ -346,7 +347,10 @@ class RuleBasedChecker(BaseChecker):
             attribute = str(rule.probe.params.get("attribute"))
             flag = _DOCUMENT_ELEMENT_ATTRS.get(attribute, "")
             if attribute in _COMPONENT_ELEMENT_ATTRS:
-                missing = [(f.component_name, f.component_id) for f in result.findings]
+                missing = [
+                    (f.component_name or f.note, f.component_id)
+                    for f in result.findings
+                ]
                 setattr(self, _COMPONENT_ELEMENT_ATTRS[attribute], missing)
                 adopted = True
             elif isinstance(getattr(self, flag, None), bool):
@@ -462,6 +466,27 @@ class RuleBasedChecker(BaseChecker):
             str: Its competency question, or its id if it has none.
         """
         return rule.competency_question or self._spec.rule_id(rule)
+
+    def _info_label(self, info_name: str) -> str:
+        """
+        Get what the text and HTML reports call missing information.
+
+        Args:
+            info_name: The name of the information in
+                ``all_components_without_info``.
+
+        Returns:
+            str: For a ``MIN_ELEMENTS`` name, what the first rule that checks
+                the element calls it: its ``element_description``, without
+                "component" or "primary component", as the lists are of
+                components. Else, and if the rule has no description,
+                ``info_name``.
+        """
+        for rule in self._reported_rules():
+            if self._element_names([rule]) == [info_name]:
+                described = rule.element_description.removeprefix("primary ")
+                return described.removeprefix("component ") or info_name
+        return info_name
 
     def _report_empty_maturity_levels(self) -> None:
         """

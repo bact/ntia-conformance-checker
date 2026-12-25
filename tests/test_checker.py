@@ -157,10 +157,12 @@ test_files_missing_concluded_license = [
 
 @pytest.mark.parametrize("test_file", test_files_missing_concluded_license)
 def test_sbomchecker_missing_concluded_license(test_file: str) -> None:
+    """The declared license counts, though the concluded one is missing."""
     sbom_check = FSCT3Checker(test_file)
 
-    assert sbom_check.components_without_concluded_licenses
-    assert not sbom_check.compliant
+    assert sbom_check.get_components_without_concluded_licenses()
+    assert not sbom_check.components_without_declared_licenses
+    assert not sbom_check.components_without_concluded_licenses
 
 
 ### Test missing dependency relationships
@@ -557,9 +559,10 @@ def test_sbomchecker_fsct3_output_html() -> None:
         "<td class='conformance-res-tab-v'>True</td></tr>\n"
         "<tr><td class='conformance-res-tab-r'>All component suppliers provided?</td>"
         "<td class='conformance-res-tab-v'>False</td></tr>\n"
-        "<tr><td class='conformance-res-tab-r'>All component concluded license provided?</td>"
-        "<td class='conformance-res-tab-v'>False</td></tr>\n"
-        "<tr><td class='conformance-res-tab-r'>All component copyright notice provided?</td>"
+        "<tr><td class='conformance-res-tab-r'>Primary component license provided?</td>"
+        "<td class='conformance-res-tab-v'>True</td></tr>\n"
+        "<tr><td class='conformance-res-tab-r'>"
+        "Primary component copyright notice provided?</td>"
         "<td class='conformance-res-tab-v'>True</td></tr>\n"
         "<tr><td class='conformance-res-tab-r'>SBOM author name provided?</td>"
         "<td class='conformance-res-tab-v'>True</td></tr>\n"
@@ -578,7 +581,6 @@ def test_sbomchecker_fsct3_output_html() -> None:
         "Missing required information in these components:</p>\n"
         "<ul class='conformance-mis-list'>\n"
         "<li>supplier (3): xyz, curl, openssl</li>\n"
-        "<li>concluded_license (3): xyz, curl, openssl</li>\n"
         "</ul>\n"
         "</div>"
     )

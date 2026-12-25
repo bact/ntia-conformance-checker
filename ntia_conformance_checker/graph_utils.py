@@ -669,6 +669,20 @@ def _reach(
     return _traverse(graph.roots, graph.traversal_edges), graph
 
 
+def get_spdx2_root_ids(spdx2_doc: "Document") -> set[str]:
+    """
+    Get the IDs of the elements that an SPDX 2 SBOM is about.
+
+    Args:
+        spdx2_doc: The SPDX 2 document.
+
+    Returns:
+        set[str]: The elements that the document describes (see
+            ``_get_spdx2_root_id``).
+    """
+    return set(_build_spdx2_graph(spdx2_doc).roots)
+
+
 def get_spdx3_root_ids(
     object_set: spdx3.SHACLObjectSet, spdx3_doc: spdx3.SpdxDocument | None
 ) -> set[str]:

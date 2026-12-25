@@ -23,7 +23,7 @@ relationship type is an error when the file is loaded.
 
 | Probe | Passes when |
 | --- | --- |
-| `require_component_attribute` | every component has the element `attribute` |
+| `require_component_attribute` | every component has the element `attribute`; with `kind: system`, every one that the SBOM is about (see [Kinds](#kinds)) |
 | `require_document_attribute` | the document has the element `attribute`; for `author`, `agent_types` (optional) says which authors count (see below) |
 | `require_property` | every component of `kind` has at least one of `properties`; blank and no-assertion values do not count |
 | `require_relationship` | every component of `kind` is the `from` end of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `target` (optional) says what the other end must be |
@@ -35,6 +35,9 @@ relationship type is an error when the file is loaded.
 `NOASSERTION`, counts. On SPDX 2 it is a creator (SPDX 2.3.1 §6.8 "Creator
 field"), and a `Tool` is not one; on SPDX 3, an agent in `createdBy` that the SBOM
 defines. Without it, any creator counts.
+
+The `attribute` `concluded_license` or `declared_license` is one of the two
+only. A rule that either can meet combines them in a `require_any`.
 
 `require_property`, `require_relationship` and `require_document_property` read
 SPDX 3 only, so the spec must set `sbom_specs: [spdx3]`; on SPDX 2 its rules are
@@ -90,8 +93,8 @@ probe:
 ```
 
 All of them are about components, or all about the document. A
-`require_component_attribute` probe is about the kind `component`. A component
-is missing something only if every probe about its kind finds
+`require_component_attribute` probe is about the kind `component` if it has no
+`kind`. A component is missing something only if every probe about its kind finds
 it. If the SBOM has no component of the kind, the rule is `not-applicable`, as
 with a single probe.
 
@@ -122,14 +125,35 @@ What counts as a value:
 - `NoneElement` and `NoneLicense` count, as they state that there is none.
   `NoneElement` does not count where an agent is asked for, as `createdBy`,
   `originatedBy` or `suppliedBy`: it is not an `Agent` and names no one (SPDX
-  3.0.1 Core/Individuals/NoneElement).
+  3.0.1 Core/Individuals/NoneElement); nor where a license is.
 - An agent that the SBOM defines counts as the value of a property if it has a
   name that is not blank or `NOASSERTION`. As the other end of a relationship,
   any agent counts, unless `target` asks for its `name`, which then cannot be
   `NOASSERTION` either. `NOASSERTION` does not count as `software_copyrightText`.
 - A reference to an element counts if the SBOM defines or imports the element,
   whichever property or relationship has it, or if it is `SpdxOrganization`, by
-  either of its IRIs, which SPDX 3.0.1 defines (Core/Individuals).
+  either of its IRIs, which SPDX 3.0.1 defines (Core/Individuals). As the SBOM
+  does not define that one, it does not match a `target` or `@Type`.
+- A license is the `to` of a `hasDeclaredLicense` or `hasConcludedLicense`, or
+  the value of a property whose values are licenses, such as `dataLicense`. It
+  counts if it is one of these, and not a license expression that is blank or
+  `NOASSERTION`:
+  - an element that the SBOM defines as a `simplelicensing_AnyLicenseInfo`, not
+    as another type, such as a `software_File`, a `Person` or a
+    `simplelicensing_SimpleLicensingText`;
+  - an element that the SBOM imports, whose type is unknown;
+  - `NoneLicense`, but not `NoneElement` or `SpdxOrganization`;
+  - the IRI of a license on the SPDX License List, such as
+    `https://spdx.org/licenses/MIT`.
+- The IRI of a listed license is recognized by its form,
+  `https://spdx.org/licenses/<id>`. Whether the SPDX License List has the
+  `<id>` is not checked; only `NONE`, `NOASSERTION`, and an `<id>` that is
+  empty, has a `/`, or ends in `.html` or `.json` (pages of the list) are
+  rejected. A `LicenseRef-` id is not a listed license, nor is an exception,
+  which is a `LicenseAddition` and not a license (SPDX 3.0.1
+  ExpandedLicensing/Classes/ListedLicense and ListedLicenseException), so
+  neither should be used in this form, but the checker does not detect it if the
+  SBOM does not define the element.
 
 ### Accepting with an advisory
 
@@ -156,9 +180,11 @@ probe:
   `NoAssertionElement`, or `NOASSERTION` in SPDX 2, provides the element with or
   without it; the message names the elements that have one.
 - `no_assertion` also fits a `require_component_attribute` probe, itself or in a
-  `require_any`, of the `attribute` `supplier`. On SPDX 2, a component states it
-  with `NOASSERTION` in the field (SPDX 2.3.1 §7.5 "Package supplier field"); an
-  absent or empty field is still missing.
+  `require_any`, of the `attribute` `supplier`, `concluded_license`,
+  `declared_license` or `copyright_notice`. On SPDX 2, a component states it with
+  `NOASSERTION` in the field (SPDX 2.3.1 §7.5 "Package supplier field", §7.13
+  "Concluded license field", §7.15 "Declared license field", §7.17 "Copyright text
+  field"); an absent or empty field is still missing, and `NONE` is a value.
 - Elsewhere, "no assertion" is `NoAssertionElement`, `NoAssertionLicense`, a
   text or a license expression of `NOASSERTION`, but not an agent of that name, in
   one of the `properties` of the probe, or at the `to` end of one of its
@@ -195,7 +221,9 @@ probe:
 - An override has a `name`, `params` and `accept_with_advisory` only, and differs
   from the probe. It does not take over the `accept_with_advisory` of the probe.
 - Both are about the same thing: the document, or the same kind of component
-  (`component` for a `require_component_attribute` probe), or the same kinds.
+  (`component` for a `require_component_attribute` probe without a `kind`), or the
+  same kinds. On SPDX 2 only `component` and `system` can be told, so a probe that
+  runs on both specifications can be about these two only.
 - The list of components without the element, or the JSON key of a document
   element, takes what the rule finds, so every report agrees with the rule
   result. Rules whose `probe` reads the same `attribute` therefore have the same
@@ -231,6 +259,9 @@ with `kind: informational` and `level: none`.
 | `ai_model` | every `AIPackage`, except one that is an `application` and not also a `model` |
 | `dataset` | every `DatasetPackage` |
 | `system` | every `Package` that is a root of the SBOM (see "Roots" in [FAQ.md](../../FAQ.md)); some standards call it the primary component |
+
+On SPDX 2, `require_component_attribute` can ask for `component`, every package,
+or `system`, every package that the document describes.
 
 Only components reachable from the SBOM root are checked. If there is none of
 the kind, the rule is `not-applicable`, or `missing` if the kind is `system` or

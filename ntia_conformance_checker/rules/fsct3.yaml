@@ -171,11 +171,14 @@ rules:
   # Core/Properties/suppliedBy, Core/Vocabularies/RelationshipType). It is not
   # `originatedBy`, nor `NoneElement`, which is no name.
   # §2.3.1 "Unknown Component Attributes", Minimum Expected, lets an SBOM declare
-  # an attribute as "no assertion" "when necessary", so the supplier passes with it,
-  # with an advisory. On SPDX 2 that is `NOASSERTION` (SPDX 2.3.1 §7.5 "Package
-  # supplier field"). A field that is absent is missing. That is the reading of this
+  # an attribute as "no assertion" "when necessary", so the supplier, the license
+  # and the copyright notice pass with it, with an advisory. On SPDX 2 that is
+  # `NOASSERTION` (SPDX 2.3.1 §7.5 "Package supplier field", §7.13 "Concluded
+  # license field", §7.15 "Declared license field", §7.17 "Copyright text
+  # field"). A field that is absent is missing. That is the reading of this
   # checker, stricter than §2.3.1, which lets a format "permit missing Baseline
-  # Attributes and treat them as default values".
+  # Attributes and treat them as default values": SPDX 2.3.1 §7.13, §7.15 and
+  # §7.17 say that an absent field "implies an equivalent meaning to NOASSERTION".
   # SPDX 3.0.1 has no way to state it for a supplier: `suppliedBy` takes an Agent,
   # and `NoAssertionElement` is none (Core/Properties/suppliedBy,
   # Core/Individuals/NoAssertionElement), nor has an absent supplier a default
@@ -269,9 +272,20 @@ rules:
       params: { attribute: dependency_relationship }
     json_key: dependencyRelationshipsProvided
 
-  # FSCT 3rd ed. §2.2.2.7 "License" and §2.2.2.8 "Copyright Notice" expect
-  # these for the primary component at the minimum; they are checked here for
-  # every component (stricter, see README).
+  # FSCT 3rd ed. §2.2.2.7 "License" and §2.2.2.8 "Copyright Notice", Minimum
+  # Expected, ask for these "for the Primary Component", which is "the subject of
+  # the SBOM" (§2.2.1.4 "Primary Component (or Root of Dependencies)"): every
+  # package that is a root of the SBOM, i.e. of kind `system`. An SBOM without
+  # one does not provide them.
+  # §2.2.2.7, Minimum Expected, asks for "license information"; a concluded
+  # license is named only in the Aspirational Goal. So on SPDX 3 a declared or
+  # a concluded license counts, if the SBOM defines it as a license or imports
+  # it, or it is a listed license or `NoneLicense` (SPDX 3.0.1
+  # Core/Vocabularies/RelationshipType, SimpleLicensing/Classes/AnyLicenseInfo,
+  # ExpandedLicensing/Individuals/NoneLicense). So it does on SPDX 2 (SPDX 2.3.1
+  # §7.13 "Concluded license field", §7.15 "Declared license field"), where
+  # `NONE` is a statement too, as it is for the copyright text (§7.17 "Copyright
+  # text field").
   - number: 7
     slug: fsct3-component-license-missing
     spec_category: component-attributes
@@ -279,12 +293,27 @@ rules:
     spec_clause_name: License
     spec_clause_uri: https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
     element_id: concluded_license
-    element_description: component concluded license
-    competency_question: All component concluded license provided?
-    warning: An SBOM component should have a concluded license.
+    element_description: primary component license
+    competency_question: Primary component license provided?
+    warning: The primary component of an SBOM should have a license.
     probe:
       name: require_component_attribute
-      params: { attribute: concluded_license }
+      params: { attribute: concluded_license, kind: system }
+      spdx2:
+        name: require_any
+        accept_with_advisory: [no_assertion]
+        params:
+          probes:
+            - name: require_component_attribute
+              params: { attribute: declared_license, kind: system }
+            - name: require_component_attribute
+              params: { attribute: concluded_license, kind: system }
+      spdx3:
+        name: require_relationship
+        accept_with_advisory: [no_assertion]
+        params:
+          kind: system
+          relationships: [hasDeclaredLicense, hasConcludedLicense]
     json_key: componentConcludedLicenses
 
   - number: 8
@@ -294,10 +323,15 @@ rules:
     spec_clause_name: Copyright Notice
     spec_clause_uri: https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
     element_id: copyright_notice
-    element_description: component copyright text
-    competency_question: All component copyright notice provided?
-    warning: An SBOM component should have a copyright notice.
+    element_description: primary component copyright text
+    competency_question: Primary component copyright notice provided?
+    warning: The primary component of an SBOM should have a copyright notice.
     probe:
       name: require_component_attribute
-      params: { attribute: copyright_notice }
+      accept_with_advisory: [no_assertion]
+      params: { attribute: copyright_notice, kind: system }
+      spdx3:
+        name: require_property
+        accept_with_advisory: [no_assertion]
+        params: { kind: system, properties: [software_copyrightText] }
     json_key: componentCopyrightTexts

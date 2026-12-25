@@ -21,15 +21,37 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
 
+# The kinds of component that every SBOM specification tells.
+_KINDS = ("component", "system")
+
 # The types of agent that every SBOM specification tells and that can be asked for.
 _AGENT_TYPES = ("Person", "Organization")
 
 
-@probe("require_component_attribute", attributes=COMPONENT_ELEMENT_IDS)
+def _check_component_params(params: Mapping[str, object]) -> None:
+    """
+    Check the ``kind`` param of :func:`require_component_attribute`.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If it is not one of ``_KINDS``.
+    """
+    kind = params.get("kind", "component")
+    if kind not in _KINDS:
+        raise ValueError(f"kind must be one of {list(_KINDS)!r}; got {kind!r}")
+
+
+@probe(
+    "require_component_attribute",
+    attributes=COMPONENT_ELEMENT_IDS,
+    validate=_check_component_params,
+)
 def require_component_attribute(
-    checker: CheckerProtocol, *, attribute: str
+    checker: CheckerProtocol, *, attribute: str, kind: str = "component"
 ) -> Iterable[Finding]:
-    """Require every component in the SBOM to declare ``attribute``.
+    """Require every component of ``kind`` to declare ``attribute``.
 
     Yields one :class:`Finding` per component where ``attribute`` is absent
     or empty.  The component's SPDX-style id and human name are surfaced so
@@ -40,8 +62,10 @@ def require_component_attribute(
         attribute: an element id from
             :data:`ntia_conformance_checker.model.COMPONENT_ELEMENT_IDS`,
             e.g. ``"supplier"`` / ``"concluded_license"``.
+        kind: ``"component"``, for every component, or ``"system"``, for the
+            ones that the SBOM is about: its primary components.
     """
-    for comp_name, comp_id in checker.components_without(attribute):
+    for comp_name, comp_id in checker.components_without(attribute, kind):
         yield Finding(
             component_id=comp_id or "",
             component_name=comp_name or "",

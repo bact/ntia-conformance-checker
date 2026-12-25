@@ -48,6 +48,14 @@ HTML_CASES: dict[str, ReportContext] = {
         compliance_standard="ntia",
         components_without_info=[("Supplier", [(BAD, "id"), ("", BAD)])],
     ),
+    "requirement label": ReportContext(
+        compliance_standard="ntia", requirement_results=[(BAD, True)]
+    ),
+    "missing information label": ReportContext(
+        compliance_standard="ntia",
+        components_without_info=[(BAD, [("name", "id")])],
+        components_without_advisory_info=[(BAD, [("name", "id")])],
+    ),
     "missing link": ReportContext(
         compliance_standard="ntia",
         unknown_pointer_edges={BAD: [BAD]},
@@ -61,7 +69,7 @@ HTML_CASES: dict[str, ReportContext] = {
 
 @pytest.mark.parametrize("rc", HTML_CASES.values(), ids=HTML_CASES.keys())
 def test_html_report_escapes(rc: ReportContext) -> None:
-    """Text from the SBOM or the command line is escaped."""
+    """Text from the SBOM, a rule file or the command line is escaped."""
     html = report_html(rc, verbose=True)
     assert BAD not in html
     assert SAFE in html

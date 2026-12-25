@@ -307,7 +307,7 @@ def _requirements_html(rc: ReportContext) -> list[str]:
             lines.append(
                 "<tr>"
                 "<td class='conformance-res-tab-r'>"
-                f"{info_name}</td>"
+                f"{_esc(info_name)}</td>"
                 "<td class='conformance-res-tab-v'>"
                 f"{val}</td>"
                 "</tr>"
@@ -346,7 +346,8 @@ def _components_html(
             _esc(name if name not in (None, "") else id) for name, id in components
         ]
         lines.append(
-            f"<li>{info_name} ({len(components)}): {', '.join(component_names)}</li>"
+            f"<li>{_esc(info_name)} ({len(components)}): "
+            f"{', '.join(component_names)}</li>"
         )
     return [*lines, "</ul>", "</div>"]
 
@@ -643,15 +644,18 @@ def report_json(checker_instance: "BaseChecker") -> dict[str, Any]:
     for key_, attr in _groups.items():
         components_without_info = getattr(checker_instance, attr, [])
         # components_without_info is a list[tuple[name, spdx_id]];
-        # prefer the human-readable name and fall back to SPDX ID.
+        # prefer the human-readable name and fall back to SPDX ID. An item
+        # about the document says why there is no component to name.
         nonconformant = [
             (name if name not in (None, "") else spdx_id)
             for name, spdx_id in components_without_info
+            if spdx_id != "document"
         ]
 
         result[key_] = {
             "nonconformantComponents": nonconformant,
-            "allProvided": result["componentsEvaluated"] and not nonconformant,
+            "allProvided": result["componentsEvaluated"]
+            and not components_without_info,
         }
 
     return result

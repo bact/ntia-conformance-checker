@@ -126,6 +126,7 @@ COMPONENT_ELEMENT_IDS: frozenset[str] = frozenset(
         "unique_identifier",
         "supplier",
         "concluded_license",
+        "declared_license",
         "copyright_notice",
         "cryptographic_hash",
         "relationship",
@@ -148,6 +149,9 @@ DOCUMENT_ELEMENT_IDS: frozenset[str] = frozenset(
 NO_ASSERTION_ELEMENT_IDS: frozenset[str] = frozenset(
     {
         "supplier",
+        "concluded_license",
+        "declared_license",
+        "copyright_notice",
         "dependency_relationship",
     }
 )

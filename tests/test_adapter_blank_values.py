@@ -19,6 +19,7 @@ from ntia_conformance_checker.adapters import SbomAdapter, Spdx2Adapter, Spdx3Ad
 
 PKG_ID = "https://example.com/pkg1"
 MIT = "https://spdx.org/licenses/MIT"
+ALIASES = "https://spdx.org/rdf/3.0.1/terms/Licensing"
 EXPR_ID = "https://example.com/expr1"
 NONE_ELEMENT = spdx3.IndividualElement.NAMED_INDIVIDUALS["NoneElement"]
 _LICENSES = spdx3.expandedlicensing_IndividualLicensingInfo.NAMED_INDIVIDUALS
@@ -119,11 +120,8 @@ def test_blank_values(
         pytest.param(["expandedlicensing_NoAssertionLicense"], True, id="compact"),
         pytest.param([NONE_ELEMENT], False, id="NoneElement"),
         pytest.param([NO_ASSERTION_LICENSE], True, id="NoAssertionLicense"),
-        pytest.param(
-            ["https://spdx.org/rdf/3.0.1/terms/Licensing/NoAssertion"],
-            False,
-            id="NoAssertionLicense-alias",
-        ),
+        pytest.param([f"{ALIASES}/None"], False, id="NoneLicense-alias"),
+        pytest.param([f"{ALIASES}/NoAssertion"], True, id="NoAssertionLicense-alias"),
         pytest.param([MIT], False, id="MIT"),
         pytest.param([NO_ASSERTION_LICENSE, MIT], False, id="mixed"),
         pytest.param([EXPR_ID], True, id="expression-NOASSERTION"),

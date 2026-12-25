@@ -24,6 +24,7 @@ COMPONENT_IDS = {
     "unique_identifier",
     "supplier",
     "concluded_license",
+    "declared_license",
     "copyright_notice",
 }
 DOCUMENT_IDS = {
@@ -54,7 +55,7 @@ CASES: dict[str, tuple[set[str], set[str]]] = {
     "spdx3/missing_supplier_name.json": ({"supplier"}, set()),
     "spdx3/missing_version.json": ({"version"}, set()),
     "spdx3/has_no_sbom.json": (
-        {"version", "supplier", "copyright_notice"},
+        {"version", "supplier"},
         {"sbom_type"},
     ),
     SPDX2: (set(), {"sbom_type"}),  # SPDX 2 has no SBOM type

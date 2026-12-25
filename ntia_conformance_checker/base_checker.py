@@ -50,6 +50,7 @@ _COMPONENT_ELEMENT_ATTRS: dict[str, str] = {
     "unique_identifier": "components_without_identifiers",
     "supplier": "components_without_suppliers",
     "concluded_license": "components_without_concluded_licenses",
+    "declared_license": "components_without_declared_licenses",
     "copyright_notice": "components_without_copyright_texts",
 }
 
@@ -98,6 +99,10 @@ class BaseChecker(ABC):
             "components_without_concluded_licenses",
             "Components missing a concluded license",
         ),
+        "declared_license": (
+            "components_without_declared_licenses",
+            "Components missing a declared license",
+        ),
         "copyright_text": (
             "components_without_copyright_texts",
             "Components missing a copyright text",
@@ -125,12 +130,15 @@ class BaseChecker(ABC):
 
     sbom_name: str = ""
     # Lists of components missing required information.
-    # Each item is a tuple of (component name, component SPDX ID).
+    # Each item is a tuple of (component name, component SPDX ID). If the SBOM
+    # has no component that must have the information, the only item is (reason,
+    # "document").
     components_without_names: list[tuple[str, str]]
     components_without_versions: list[tuple[str, str]]
     components_without_suppliers: list[tuple[str, str]]
     components_without_identifiers: list[tuple[str, str]]
     components_without_concluded_licenses: list[tuple[str, str]]
+    components_without_declared_licenses: list[tuple[str, str]]
     components_without_copyright_texts: list[tuple[str, str]]
     # (info name, components missing that info) pairs.
     all_components_without_info: list[tuple[str, list[tuple[str, str]]]]
@@ -277,19 +285,7 @@ class BaseChecker(ABC):
             self.doc_timestamp = self.check_timestamp()
             self.dependency_relationships = self.check_dependency_relationships()
 
-            self.components_without_names = self.get_components_without_names()
-            self.components_without_versions = self.get_components_without_versions()
-            self.components_without_suppliers = self.get_components_without_suppliers()
-            self.components_without_identifiers = (
-                self.get_components_without_identifiers()
-            )
-            self.components_without_concluded_licenses = (
-                self.get_components_without_concluded_licenses()
-            )
-            self.components_without_copyright_texts = (
-                self.get_components_without_copyright_texts()
-            )
-
+            self._read_component_lists()
             self.all_components_without_info = self._get_all_components_without_info()
 
         self.table_elements: list[tuple[str, bool]] = []
@@ -322,10 +318,29 @@ class BaseChecker(ABC):
         self.components_without_suppliers = []
         self.components_without_identifiers = []
         self.components_without_concluded_licenses = []
+        self.components_without_declared_licenses = []
         self.components_without_copyright_texts = []
         self.all_components_without_info = []
         self.components_without_advisory_info = []
         self.sbom_gen_context = []
+
+    def _read_component_lists(self) -> None:
+        """Fill the lists of the reachable components that miss an element."""
+        self.components_without_names = self.get_components_without_names()
+        self.components_without_versions = self.get_components_without_versions()
+        self.components_without_suppliers = self.get_components_without_suppliers()
+        self.components_without_identifiers = self.get_components_without_identifiers()
+        self.components_without_concluded_licenses = (
+            self.get_components_without_concluded_licenses()
+        )
+        self.components_without_declared_licenses = (
+            self.adapter.get_components_without_declared_licenses(
+                self.reachable_component_ids
+            )
+        )
+        self.components_without_copyright_texts = (
+            self.get_components_without_copyright_texts()
+        )
 
     def _all_provided(self, missing: Sized) -> bool:
         """
@@ -351,9 +366,11 @@ class BaseChecker(ABC):
         """
         return not self.has_unknown_pointers
 
-    def components_without(self, element_id: str) -> list[tuple[str, str]]:
+    def components_without(
+        self, element_id: str, kind: str = "component"
+    ) -> list[tuple[str, str]]:
         """
-        Retrieve the components that miss an element.
+        Retrieve the components of a kind that miss an element.
 
         Rule probes read the results through this method and
         :meth:`document_has`; see
@@ -368,18 +385,28 @@ class BaseChecker(ABC):
         Args:
             element_id: A component element id; see
                 :data:`~ntia_conformance_checker.model.COMPONENT_ELEMENT_IDS`.
+            kind: The kind of component, as in
+                :meth:`.SbomAdapter.get_components_of_kind`.
 
         Returns:
             list[tuple[str, str]]: (name, SPDX ID) of each evaluated component
-                that misses the element.
+                of the kind that misses the element.
 
         Raises:
-            ValueError: If the checker does not evaluate ``element_id``.
+            ValueError: If the checker does not evaluate ``element_id``, or the
+                SBOM specification does not tell the kind.
         """
         attr = _COMPONENT_ELEMENT_ATTRS.get(element_id)
         if attr is None:
             raise ValueError(f"Cannot evaluate component element {element_id!r}")
-        return list(getattr(self, attr))
+        missing: list[tuple[str, str]] = list(getattr(self, attr))
+        if kind == "component":
+            return missing
+        of_kind = self.adapter.get_components_of_kind(
+            kind, self.reachable_component_ids
+        )
+        ids = {spdx_id for _, spdx_id in of_kind}
+        return [entry for entry in missing if entry[1] in ids]
 
     def document_has(self, element_id: str, agent_types: Sequence[str] = ()) -> bool:
         """
@@ -647,8 +674,8 @@ class BaseChecker(ABC):
             return
 
         for label, components_without_info in (
-            (MISSING_REQUIRED, self.all_components_without_info),
-            (MISSING_ADVISORY, self.components_without_advisory_info),
+            (MISSING_REQUIRED, self._displayed(self.all_components_without_info)),
+            (MISSING_ADVISORY, self._displayed(self.components_without_advisory_info)),
         ):
             if components_without_info:
                 print(label)
@@ -657,6 +684,37 @@ class BaseChecker(ABC):
                     f"{info_name} ({len(components)}): "
                     f"{', '.join([name for name, _ in components])}"
                 )
+
+    def _info_label(self, info_name: str) -> str:
+        """
+        Get what the text and HTML reports call missing information.
+
+        Args:
+            info_name: The name of the information in
+                ``all_components_without_info``, e.g. a ``MIN_ELEMENTS`` name.
+
+        Returns:
+            str: The name to show; here, ``info_name`` itself.
+        """
+        return info_name
+
+    def _displayed(
+        self, components_without_info: list[tuple[str, list[tuple[str, str]]]]
+    ) -> list[tuple[str, list[tuple[str, str]]]]:
+        """
+        Name the missing information as the text and HTML reports show it.
+
+        Args:
+            components_without_info: (info name, components) pairs.
+
+        Returns:
+            list[tuple[str, list[tuple[str, str]]]]: The pairs, each info name
+                replaced by its ``_info_label``.
+        """
+        return [
+            (self._info_label(info_name), components)
+            for info_name, components in components_without_info
+        ]
 
     def _maturity_label(self) -> str:
         """
@@ -683,9 +741,11 @@ class BaseChecker(ABC):
             compliant=getattr(self, "compliant", False),
             requirement_results=getattr(self, "table_elements", []),
             advisory_rows=self._advisory_rows,
-            components_without_info=getattr(self, "all_components_without_info", []),
-            components_without_advisory_info=getattr(
-                self, "components_without_advisory_info", []
+            components_without_info=self._displayed(
+                getattr(self, "all_components_without_info", [])
+            ),
+            components_without_advisory_info=self._displayed(
+                getattr(self, "components_without_advisory_info", [])
             ),
             validation_messages=self._validation_messages,
             conformance_messages=self._conformance_messages,
@@ -712,9 +772,11 @@ class BaseChecker(ABC):
             compliant=getattr(self, "compliant", False),
             requirement_results=getattr(self, "table_elements", []),
             advisory_rows=self._advisory_rows,
-            components_without_info=getattr(self, "all_components_without_info", []),
-            components_without_advisory_info=getattr(
-                self, "components_without_advisory_info", []
+            components_without_info=self._displayed(
+                getattr(self, "all_components_without_info", [])
+            ),
+            components_without_advisory_info=self._displayed(
+                getattr(self, "components_without_advisory_info", [])
             ),
             validation_messages=self._validation_messages,
             conformance_messages=self._conformance_messages,
