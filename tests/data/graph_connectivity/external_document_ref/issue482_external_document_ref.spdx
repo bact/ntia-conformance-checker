@@ -5,6 +5,7 @@ DocumentName: external-document-ref
 DocumentNamespace: https://example.com/spdxdocs/external-document-ref-1
 ExternalDocumentRef: DocumentRef-other https://example.com/spdxdocs/other-1 SHA1: 0123456789abcdef0123456789abcdef01234567
 Creator: Tool: example
+Creator: Person: Example
 Created: 2026-01-01T00:00:00Z
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-App

@@ -46,8 +46,9 @@ class CheckerProtocol(Protocol):
         """Components missing ``element_id``, as ``(name, spdx_id)`` pairs."""
         raise NotImplementedError
 
-    def document_has(self, element_id: str) -> bool:
-        """True iff the SBOM document declares ``element_id``."""
+    def document_has(self, element_id: str, agent_types: Sequence[str] = ()) -> bool:
+        """True iff the SBOM document declares ``element_id``, as a named agent of
+        one of ``agent_types`` if there are any."""
         raise NotImplementedError
 
     def document_declares(self, properties: Sequence[str]) -> bool:

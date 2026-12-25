@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from dataclasses import MISSING, fields
+from dataclasses import MISSING, fields, replace
 from pathlib import Path
 from typing import Any, get_args, get_type_hints
 
@@ -82,7 +82,7 @@ _CATEGORY_ALLOWED = {f.name for f in fields(SpecCategory)}
 _MATURITY_ALLOWED = {f.name for f in fields(SpecMaturity)}
 _TAXONOMIES_ALLOWED = {f.name for f in fields(SpecTaxonomies)}
 _RULE_ALLOWED = {f.name for f in fields(SpecRule)} - {"probe"}
-_PROBE_ALLOWED = {f.name for f in fields(ProbeRef)}
+_PROBE_ALLOWED = {f.name for f in fields(ProbeRef)} - {"overrides"}
 
 # Status and Provision are type-hint-only Literals; the dataclass does no
 # runtime checking and the loader builds rules via **kwargs, so they must be
@@ -430,7 +430,9 @@ def _build_rule_probe(
     """Build a rule's probe and check it fits the rule: an active rule needs one
     (else it passes vacuously), a non-active rule must not have one."""
     where = f"{path}: rule {data['slug']!r}"
-    probe = _build_probe(probe_raw, where) if probe_raw is not None else None
+    probe = None
+    if probe_raw is not None:
+        probe = _build_overridable_probe(probe_raw, data.get("element_id", ""), where)
     active = data.get("status", "active") == "active"
     if active and probe is None:
         raise SpecLoadError(
@@ -444,6 +446,48 @@ def _build_rule_probe(
     if probe is not None:
         _check_probe_attribute(probe, data.get("element_id", ""), where)
     return probe
+
+
+def _build_overridable_probe(raw: Any, element_id: str, where: str) -> ProbeRef:
+    """
+    Build the probe of a rule, with its overrides for SBOM specifications.
+
+    Args:
+        raw: The YAML value: a probe that can also have, under the id of an SBOM
+            specification, the probe to run on it instead.
+        element_id: The ``element_id`` of the rule; empty if it has none.
+        where: The YAML file and the rule, to start the error messages with.
+
+    Returns:
+        ProbeRef: The probe. Whether its overrides fit the rule and the spec is
+            checked when the spec is complete; see
+            :func:`.spec_probes.probe_problem`.
+
+    Raises:
+        SpecLoadError: If the value or an override is not a valid probe, a key
+            is not one of ``_PROBE_ALLOWED`` or the id of an SBOM specification,
+            or an override has an override.
+    """
+    if not isinstance(raw, dict):
+        return _build_probe(raw, where)
+    specs = sorted(SUPPORTED_SBOM_SPECS)
+    unknown = [key for key in raw if key not in {*_PROBE_ALLOWED, *specs}]
+    if unknown:
+        raise SpecLoadError(
+            f"{where}: unknown key(s) in probe: {sorted(unknown, key=repr)!r}; "
+            f"besides {sorted(_PROBE_ALLOWED)!r}, it can have an override for one "
+            f"of {specs!r}"
+        )
+    overrides: dict[str, ProbeRef] = {}
+    for sbom_spec in (key for key in specs if key in raw):
+        inner = f"{where}: probe.{sbom_spec}"
+        value = raw[sbom_spec]
+        if isinstance(value, dict) and any(key in value for key in specs):
+            raise SpecLoadError(f"{inner}: an override cannot have overrides")
+        overrides[sbom_spec] = _build_probe(value, inner)
+        _check_probe_attribute(overrides[sbom_spec], element_id, inner)
+    base = _build_probe({k: v for k, v in raw.items() if k not in specs}, where)
+    return replace(base, overrides=overrides)
 
 
 def _check_probe_attribute(probe: ProbeRef, element_id: str, where: str) -> None:
@@ -555,7 +599,7 @@ def _validate_categories(categories: tuple[SpecCategory, ...], path: Path) -> No
 
 def _check_probes(spec: Spec, path: Path) -> None:
     """
-    Check that every probe fits its rule and the spec.
+    Check that every probe, and every override of it, fits its rule and the spec.
 
     Args:
         spec: The loaded spec.

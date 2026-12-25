@@ -50,11 +50,36 @@ and this project adheres to [Semantic Versioning][semver].
   is not of a type (`name@Type`, `name@!Type`). Unknown names, and the probe in a
   rule that would run it on SPDX 2, are errors when the file is loaded ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
+  - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a
+    probe that evaluates the rule on it instead. Every report takes its result
   - `accept_with_advisory`: what passes with an advisory message, which does not
-    affect the verdict: "no assertion" (`no_assertion`)
+    affect the verdict: "no assertion" (`no_assertion`), or what is given only by
+    an element that the SBOM imports (`imported`)
+  - `agent_types` in `require_document_attribute`: the types of author that count,
+    `Person` or `Organization`
 
 ### Changed
 
+- **An SPDX 2 SBOM that names only a tool as its creator no longer passes `ntia`
+  or `fsct3`.** Add a creator that is a `Person` or an `Organization`, with a name
+  that is not blank or `NOASSERTION`, such as `Creator: Organization: Example`
+  next to `Creator: Tool: example-1.0`. If you need the earlier behavior for
+  `ntia`, in which the tool counts as the author, stay on version 6.1.0; its
+  `fsct3-min` passes no SPDX 2 SBOM. FSCT 3rd ed. §2.2.1.1
+  "Author Name" says "not the tool"; for `ntia` this is the reading of this
+  checker, on SPDX 2 and SPDX 3, as NTIA 2021 says that the metadata "could come
+  from [...] some third party analysis tool" (IV. Minimum Elements > Data Fields)
+  ([#NNN])
+- Verdicts change for `ntia` and `fsct3` on SPDX 3 ([#NNN]):
+  - An author (`createdBy`) must be an agent that the SBOM defines, with a name
+    that is not blank or `NOASSERTION`, or one that it imports; not an undefined
+    IRI, `NoneElement` or `NoAssertionElement` (NTIA 2021 IV. Minimum Elements >
+    Data Fields; FSCT 3rd ed. §2.2.1.1 "Author Name"). If it is only an imported
+    agent, an advisory message says that its name was not verified
+  - For `fsct3`, a `SoftwareAgent` is not an author
+- `doc_author` and the JSON report agree with the result of the rule about the
+  author. The method `check_author()` still says only whether there is any creator,
+  a tool included ([#NNN])
 - For `ntia` and `fsct3`, an advisory message names the components whose
   dependencies are stated as not known, by a dependency relationship to
   `NOASSERTION` or `NoAssertionElement`. Such a relationship provides the
@@ -138,6 +163,11 @@ and this project adheres to [Semantic Versioning][semver].
 - When an SPDX 3 document has several roots that are an `Sbom`, the SBOM type
   is checked on each of them, and "SBOM generation context (SBOM type)
   provided?" is true only when every `Sbom` has a type ([#509])
+- The `Licensing/None` and `Licensing/NoAssertion` IRIs, which the SPDX 3.0.1
+  model says are the same as `NoneLicense` and `NoAssertionLicense`, are no longer
+  missing elements ([#NNN])
+- `https://spdx.org/`, which the SPDX 3.0.1 model says is the same as
+  `SpdxOrganization`, is read as such, not as a missing element ([#NNN])
 
 [#502]: https://github.com/spdx/ntia-conformance-checker/pull/502
 [#505]: https://github.com/spdx/ntia-conformance-checker/pull/505

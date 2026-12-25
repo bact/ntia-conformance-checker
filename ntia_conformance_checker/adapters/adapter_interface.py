@@ -50,7 +50,26 @@ class SbomAdapter(ABC):
 
     @abstractmethod
     def check_author(self) -> bool:
-        """Check if the author of SBOM data exists."""
+        """
+        Check if the SBOM names any creator.
+
+        What it is does not matter: on SPDX 2 a tool counts too. See
+        :meth:`has_author_of_type` for a named person or organization.
+        """
+
+    @abstractmethod
+    def has_author_of_type(self, agent_types: Sequence[str]) -> bool:
+        """
+        Check if a named agent of some types is an author of the SBOM data.
+
+        Args:
+            agent_types: ``Person`` and/or ``Organization``, as SPDX 2 and SPDX 3
+                both call them.
+
+        Returns:
+            bool: True if there is an author of one of the types whose name is
+                not blank or ``NOASSERTION``.
+        """
 
     @abstractmethod
     def check_timestamp(self) -> bool:
@@ -147,6 +166,19 @@ class SbomAdapter(ABC):
                 out.
         """
         return {}
+
+    def without_imported(self) -> "SbomAdapter":
+        """
+        Get an adapter of the same SBOM to which imported elements say nothing.
+
+        Returns:
+            SbomAdapter: The adapter. An element counts only if the SBOM or the
+                SPDX 3 model defines it.
+
+        Raises:
+            ValueError: If the SBOM is not SPDX 3.
+        """
+        raise ValueError(_SPDX3_ONLY)
 
     def document_declares(self, properties: Sequence[str]) -> bool:
         """

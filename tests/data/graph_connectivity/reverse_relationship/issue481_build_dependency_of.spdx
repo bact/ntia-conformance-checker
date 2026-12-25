@@ -4,6 +4,7 @@ SPDXID: SPDXRef-DOCUMENT
 DocumentName: reverse-relationship
 DocumentNamespace: https://example.com/spdxdocs/reverse-relationship-1
 Creator: Tool: example
+Creator: Person: Example
 Created: 2026-01-01T00:00:00Z
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-App

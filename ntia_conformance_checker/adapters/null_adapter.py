@@ -20,6 +20,9 @@ class NullAdapter(SbomAdapter):
     def check_author(self) -> bool:
         return False
 
+    def has_author_of_type(self, agent_types: Sequence[str]) -> bool:
+        return False
+
     def check_timestamp(self) -> bool:
         return False
 

@@ -379,20 +379,27 @@ class BaseChecker(ABC):
             raise ValueError(f"Cannot evaluate component element {element_id!r}")
         return list(getattr(self, attr))
 
-    def document_has(self, element_id: str) -> bool:
+    def document_has(self, element_id: str, agent_types: Sequence[str] = ()) -> bool:
         """
         Check if the SBOM document has an element.
 
         Args:
             element_id: A document element id; see
                 :data:`~ntia_conformance_checker.model.DOCUMENT_ELEMENT_IDS`.
+            agent_types: For ``author``, the types of agent that count; see
+                :meth:`.SbomAdapter.has_author_of_type`. Empty: any author.
 
         Returns:
             bool: True if the document has the element.
 
         Raises:
-            ValueError: If the checker does not evaluate ``element_id``.
+            ValueError: If the checker does not evaluate ``element_id``, or
+                ``agent_types`` does not fit it.
         """
+        if agent_types:
+            if element_id != "author":
+                raise ValueError(f"{element_id!r} has no agent types")
+            return self.adapter.has_author_of_type(agent_types)
         attr = _DOCUMENT_ELEMENT_ATTRS.get(element_id)
         if attr is None:
             raise ValueError(f"Cannot evaluate document element {element_id!r}")
@@ -411,7 +418,12 @@ class BaseChecker(ABC):
         return self.adapter.check_doc_version()
 
     def check_author(self) -> bool:
-        """Check if the author of SBOM data exists."""
+        """
+        Check if the SBOM names any creator; on SPDX 2 a tool counts too.
+
+        ``doc_author`` can differ: in a checker with rules, such as those of
+        ``ntia`` and ``fsct3``, it is the result of the rule about the author.
+        """
         return self.adapter.check_author()
 
     def check_dependency_relationships(self) -> bool:

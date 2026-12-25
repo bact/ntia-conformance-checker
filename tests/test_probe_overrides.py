@@ -2,27 +2,328 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for what the standards count on SPDX 3, and for rule files."""
+"""Tests for the overrides of a probe for an SBOM specification."""
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from html import unescape
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from ntia_conformance_checker import RuleBasedChecker, SbomChecker
 from ntia_conformance_checker.registry import get_spec
+from ntia_conformance_checker.spec import ProbeRef
+from ntia_conformance_checker.spec_loader import SpecLoadError, load_spec
+
+if TYPE_CHECKING:
+    from ntia_conformance_checker.spec import Spec, Status
 
 DATA = Path(__file__).parent / "data"
+RULES = Path(__file__).parent.parent / "ntia_conformance_checker" / "rules"
 SPDX3 = DATA / "spdx3/no_elements_missing.json"
+NO_SUPPLIER = DATA / "spdx3/missing_supplier_name.json"
+NO_SUPPLIER2 = DATA / "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
 DATASET = "CO2 Emissions dataset"
 TERMS = "https://spdx.org/rdf/3.0.1/terms/"
 UNDEFINED = "https://example.com/undefined"
+
+ATTRIBUTE = "{{ name: require_{0}_attribute, params: {{ attribute: {1} }}{2} }}"
+DOCUMENT = "{ name: require_document_property, params: { properties: [%s] } }"
+
+
+def _probe(scope: str, attribute: str, override: str = "") -> str:
+    """The ``probe`` key of a presence rule, with the keys of ``override``."""
+    return "probe: " + ATTRIBUTE.format(scope, attribute, override and f", {override}")
+
+
+def _supplier(override: str = "") -> str:
+    """The ``probe`` key of a supplier rule."""
+    return _probe("component", "supplier", override)
+
+
+def _author(override: str = "") -> str:
+    """The ``probe`` key of an author rule."""
+    return _probe("document", "author", override)
+
+
+SPEC = """
+spec: {{ id: demo, title: Demo{sbom_specs} }}
+categories: [{{ id: c, code: C, title: C }}]
+rules:
+  - {{ number: 1, slug: demo-a, spec_category: c, competency_question: "A?", {a} }}
+  - {{ number: 2, slug: demo-b, spec_category: c, competency_question: "B?", {b} }}
+"""
+
+
+def _load(tmp_path: Path, a: str, b: str = _author(), sbom_specs: str = "") -> Spec:
+    """Load a spec with two rules, given the keys that differ."""
+    path = tmp_path / "demo.yaml"
+    path.write_text(SPEC.format(a=a, b=b, sbom_specs=sbom_specs), encoding="utf-8")
+    return load_spec(path)
+
+
+def test_override_for_spdx2(tmp_path: Path) -> None:
+    """SPDX 2 is evaluated by its override, and SPDX 3 by the probe itself."""
+    name = ATTRIBUTE.format("component", "name", "")
+    spec = _load(tmp_path, _supplier(f"spdx2: {name}"))
+    for sbom, sbom_spec, passes in (
+        (NO_SUPPLIER2, "spdx2", True),
+        (NO_SUPPLIER, "spdx3", False),
+    ):
+        checker = RuleBasedChecker(str(sbom), compliance=spec, sbom_spec=sbom_spec)
+        assert checker.table_elements == [("A?", passes), ("B?", True)]
+        assert (not checker.components_without_suppliers) is passes
+        assert (not checker.all_components_without_info) is passes
+        assert checker.output_json()["componentSuppliers"]["allProvided"] is passes
+
+
+OTHER = _author(f"spdx3: {DOCUMENT % 'name'}")
+TIMESTAMP = ATTRIBUTE.format("document", "timestamp", "")
+NESTED = ATTRIBUTE.format("document", "timestamp", f", spdx2: {DOCUMENT % 'name'}")
+AUTHOR = ATTRIBUTE.format("document", "author", "")
+ACCEPT = "accept_with_advisory: [%s]"
+
+
+def _accept(probe: str, value: str) -> str:
+    """The YAML of a probe, with a value of ``accept_with_advisory``."""
+    return probe.replace(", params:", f", accept_with_advisory: {value}, params:", 1)
+
+
+SPDX3_ONLY = ", sbom_specs: [spdx3]"
+SPDX2_ONLY = ", sbom_specs: [spdx2]"
+# case: (keys of rule demo-a, of rule demo-b, sbom_specs, start of the message)
+_REJECTED = {
+    "not a probe": (_author("spdx3: 3"), _author(), "", "probe.spdx3: probe must"),
+    "unknown probe": (
+        _author("spdx3: { name: nope }"),
+        _author(),
+        "",
+        "probe.spdx3: probe.name 'nope' is not a registered probe",
+    ),
+    "unknown property": (
+        _author(f"spdx3: {DOCUMENT % 'nope'}"),
+        _author(),
+        "",
+        "probe.spdx3: probe 'require_document_property'",
+    ),
+    "another element": (
+        _author(f"spdx3: {TIMESTAMP}") + ", element_id: author",
+        _supplier(),
+        "",
+        "probe.spdx3: element_id 'author' differs",
+    ),
+    "unknown override": (
+        _author(f"spdx4: {DOCUMENT % 'name'}"),
+        _supplier(),
+        "",
+        "unknown key(s) in probe: ['spdx4']; besides ['accept_with_advisory', "
+        "'name', 'params'], it can have an override for one of ['spdx2', 'spdx3']",
+    ),
+    "nested override": (
+        _author(f"spdx3: {NESTED}"),
+        _supplier(),
+        "",
+        "probe.spdx3: an override cannot have overrides",
+    ),
+    "only spdx3": (
+        OTHER,
+        _supplier(),
+        SPDX3_ONLY,
+        "the override for 'spdx3' needs a spec that is checked on 'spdx3' and on "
+        "another SBOM specification; sbom_specs is ['spdx3']",
+    ),
+    "only spdx2": (
+        OTHER,
+        _supplier(),
+        SPDX2_ONLY,
+        "the override for 'spdx3' needs a spec that is checked on 'spdx3' and",
+    ),
+    "same as probe": (
+        _author(f"spdx3: {ATTRIBUTE.format('document', 'author', '')}"),
+        _supplier(),
+        "",
+        "the override for 'spdx3' is the same as the probe",
+    ),
+    "same element of the document in an override": (
+        OTHER,
+        _probe("document", "timestamp", f"spdx3: {AUTHOR}"),
+        "",
+        "rule 'demo-b' reads 'author' in a",
+    ),
+    **{
+        f"accept {value}": (
+            _author(f"spdx3: {_accept(DOCUMENT % 'createdBy', value)}"),
+            _supplier(),
+            "",
+            f"probe.spdx3: probe.accept_with_advisory must be a list {message}",
+        )
+        for value, message in {
+            "true": "of distinct values from ['imported', 'no_assertion']; got True",
+            "[nope]": "of distinct",
+            "[imported, imported]": "of distinct",
+        }.items()
+    },
+    **{
+        f"agent_types {types} of {attribute}": (
+            _probe("document", attribute).replace(
+                " }", f", agent_types: {types} }}", 1
+            ),
+            _supplier(),
+            "",
+            f"probe 'require_document_attribute': agent_types {message}",
+        )
+        for attribute, types, message in (
+            ("author", "[Tool]", "must be a list of distinct values from ['Person'"),
+            ("author", "Person", "must be a list"),
+            ("author", "[]", "must be a list"),
+            ("author", "[Person, Person]", "must be a list"),
+            ("timestamp", "[Person]", "needs the attribute 'author'"),
+        )
+    },
+    "accept no assertion of the document": (
+        _author(f"spdx3: {_accept(DOCUMENT % 'createdBy', '[no_assertion]')}"),
+        _supplier(),
+        "",
+        "accept_with_advisory: only imported fits these properties",
+    ),
+    "same element, another type of agent": (
+        _author().replace(" }", ", agent_types: [Person] }", 1),
+        _author(),
+        "",
+        "rule 'demo-b' reads 'author' too, with other params",
+    ),
+    "accept imported dependencies": (
+        _probe("document", "dependency_relationship", ACCEPT % "imported"),
+        _supplier(),
+        "",
+        "accept_with_advisory: only no_assertion fits this attribute",
+    ),
+    "same element, another result": (
+        OTHER,
+        _author(),
+        "",
+        "rule 'demo-b' reads 'author' too, with another override for 'spdx3'",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "sbom_specs", "message"), _REJECTED.values(), ids=_REJECTED.keys()
+)
+def test_loader_rejects(
+    tmp_path: Path, a: str, b: str, sbom_specs: str, message: str
+) -> None:
+    """An override that is not a probe, or does not fit, is a load error."""
+    expected = re.escape(f"demo.yaml: rule 'demo-a': {message}")
+    with pytest.raises(SpecLoadError, match=expected):
+        _load(tmp_path, a, b, sbom_specs)
+
+
+def test_loader_accepts(tmp_path: Path) -> None:
+    """Rules that read the same element can share an override."""
+    spec = _load(tmp_path, OTHER, OTHER, ", sbom_specs: [spdx2, spdx3]")
+    first, second = (rule.probe for rule in spec.rules)
+    assert first and second and first.overrides == second.overrides
+    assert list(first.overrides) == ["spdx3"]
+    assert spec.rules[0].probe_for("spdx2") is first
+    assert spec.rules[0].probe_for("spdx3") is first.overrides["spdx3"]
+    types = ("[Person, Organization]", "[Organization, Person]")
+    a, b = (_author().replace(" }", f", agent_types: {t} }}", 1) for t in types)
+    assert len(_load(tmp_path, a, b).rules) == 2
+    example = load_spec(RULES / "_example.yaml")
+    overridden = [r.slug for r in example.rules if r.probe and r.probe.overrides]
+    assert overridden == ["demo-author-missing"]
+    with pytest.raises(
+        SpecLoadError, match=r"unknown key\(s\) in rules\[\]: \['probe_"
+    ):
+        _load(tmp_path, f"{_author()}, probe_spdx3: {DOCUMENT % 'name'}")
+
+
+def test_sbom_types_are_kept(tmp_path: Path) -> None:
+    """The SBOM types are not a flag, so no rule result replaces them."""
+    spec = _load(
+        tmp_path, _probe("document", "sbom_type", f"spdx3: {DOCUMENT % 'name'}")
+    )
+    checker = RuleBasedChecker(str(SPDX3), compliance=spec, sbom_spec="spdx3")
+    assert checker.table_elements[0] == ("A?", True)
+    assert checker.sbom_gen_context and isinstance(checker.sbom_gen_context, list)
+
+
+NAME = ProbeRef(name="require_component_attribute", params={"attribute": "name"})
+CREATED_BY_NAME = ProbeRef(
+    name="require_document_property", params={"properties": ["createdBy"]}
+)
+WITH_OVERRIDE = replace(CREATED_BY_NAME, overrides={"spdx2": CREATED_BY_NAME})
+FOR_SPDX3 = "the override for 'spdx3'"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "status", "message"),
+    [
+        ({"spdx3": NAME}, "active", f"{FOR_SPDX3} is about 'component', but the"),
+        ({"spdx2": ProbeRef(name="nope")}, "active", "Probe 'nope' not registered"),
+        ({"spdx4": NAME}, "active", "the override for 'spdx4' is for no SBOM spec"),
+        ({"spdx3": WITH_OVERRIDE}, "active", f"{FOR_SPDX3} cannot have overrides"),
+        (
+            {"spdx3": CREATED_BY_NAME},
+            "catalogue-only",
+            f"the rule is not active, so {FOR_SPDX3} never runs",
+        ),
+    ],
+)
+def test_checker_rejects(
+    tmp_path: Path, overrides: dict[str, ProbeRef], status: Status, message: str
+) -> None:
+    """A spec that is not loaded from a file is checked when it is used, also
+    the overrides for another SBOM specification than that of the SBOM."""
+    spec = _load(tmp_path, _supplier())
+    rule = spec.rules[1]
+    assert rule.probe
+    probe = replace(rule.probe, overrides=overrides)
+    rules = (spec.rules[0], replace(rule, probe=probe, status=status))
+    with pytest.raises(ValueError, match=f"'demo', rule SBOM-DEMO-C-002: {message}"):
+        RuleBasedChecker(
+            str(SPDX3), compliance=replace(spec, rules=rules), sbom_spec="spdx3"
+        )
+
+
+@pytest.mark.parametrize(
+    ("ref", "message"),
+    [
+        (
+            replace(CREATED_BY_NAME, accept_with_advisory=cast("Any", ("nope",))),
+            "accept_with_advisory must be a list of distinct values from",
+        ),
+        (
+            ProbeRef(
+                name="require_document_property",
+                params={"properties": 5},
+                accept_with_advisory=("imported",),
+            ),
+            "probe 'require_document_property': properties must be a non-empty list",
+        ),
+        (
+            ProbeRef(name="nope", accept_with_advisory=("imported",)),
+            "probe 'nope': Probe 'nope' not registered",
+        ),
+    ],
+)
+def test_checker_rejects_acceptance(
+    tmp_path: Path, ref: ProbeRef, message: str
+) -> None:
+    """``accept_with_advisory`` is checked in a spec not loaded from a file."""
+    spec = _load(tmp_path, _supplier())
+    rules = (spec.rules[0], replace(spec.rules[1], probe=ref))
+    with pytest.raises(ValueError, match=f"rule SBOM-DEMO-C-002: {message}"):
+        RuleBasedChecker(
+            str(SPDX3), compliance=replace(spec, rules=rules), sbom_spec="spdx3"
+        )
 
 
 @pytest.mark.parametrize("values", ["no_assertion", ("no_assertion",) * 2])
@@ -37,7 +338,36 @@ def test_checker_checks_a_spec_made_in_code(values: object) -> None:
         RuleBasedChecker(str(SPDX3), compliance=spec, sbom_spec="spdx3")
 
 
+@pytest.mark.parametrize("types", [None, 5])
+def test_checker_rejects_agent_types_that_are_no_list(
+    tmp_path: Path, types: object
+) -> None:
+    """Also if two rules read the author, whose probes are compared."""
+    spec = _load(tmp_path, _author(), _author())
+    ref = ProbeRef(
+        name="require_document_attribute",
+        params={"attribute": "author", "agent_types": types},
+    )
+    rules = tuple(replace(rule, probe=ref) for rule in spec.rules)
+    with pytest.raises(ValueError, match="agent_types must be a list"):
+        RuleBasedChecker(
+            str(SPDX3), compliance=replace(spec, rules=rules), sbom_spec="spdx3"
+        )
+
+
 Edit = Callable[[list[dict[str, Any]]], None]
+
+
+def _set(type_: str, **props: object) -> Edit:
+    """Set, or remove with None, properties of the first object of a type."""
+
+    def edit(graph: list[dict[str, Any]]) -> None:
+        obj = next(o for o in graph if type_ in (o["type"], o.get("relationshipType")))
+        obj.update(props)
+        for prop in [p for p, value in props.items() if value is None]:
+            del obj[prop]
+
+    return edit
 
 
 def _drop(relationship_type: str) -> Edit:
@@ -66,11 +396,26 @@ def _link(relationship_type: str, to: str, from_: str = "") -> Edit:
 
 
 PACKAGE = "dataset_DatasetPackage"
+IMPORTS = [{"type": "ExternalMap", "externalSpdxId": UNDEFINED}]
+imported = _set("SpdxDocument", **{"import": IMPORTS})
+TOOL: list[Edit] = [
+    _add("Tool", name="Tool"),
+    _set("CreationInfo", createdUsing=[UNDEFINED]),
+]
 NONE_ELEMENT = TERMS + "Core/NoneElement"
 NO_ASSERTION = TERMS + "Core/NoAssertionElement"
+SPDX_ORG_ALIAS = "https://spdx.org/"
+PERSON = "https://spdx.org/spdxdocs/Person1-1000e6a2-0229-4875-baa7-c99be213b6e1"
 FILE = "https://spdx.org/spdxdocs/File1-d029fccb-7ee9-42be-a445-5e2066db0de8"
+NTIA_AUTHOR = {"ntia": "DF-006"}
+FSCT_AUTHOR = {"fsct3": "META-001"}
+CREATED_BY = NTIA_AUTHOR | FSCT_AUTHOR
 DEPENDENCY = {"ntia": "DF-005", "fsct3": "COMP-006"}
 NOT_KNOWN = 'stated as not known ("no assertion")'
+IMPORTED_ONLY = (
+    "given only by an element that the SBOM imports, whose name is not in this "
+    "document and was not verified"
+)
 no_parts = _drop("contains")
 
 
@@ -78,6 +423,29 @@ no_parts = _drop("contains")
 # Person, and the dataset, which is the root, has a declared and a concluded
 # license. case: (rules, edits, whether they pass, end of the advisory)
 CASES: list[tuple[dict[str, str], list[Edit], bool, str]] = [
+    # Imported
+    (CREATED_BY, [_set("CreationInfo", createdBy=[UNDEFINED])], False, ""),
+    (
+        CREATED_BY,
+        [_set("CreationInfo", createdBy=[UNDEFINED]), imported],
+        True,
+        IMPORTED_ONLY,
+    ),
+    (
+        CREATED_BY,
+        [_set("CreationInfo", createdBy=[UNDEFINED, PERSON]), imported],
+        True,
+        "",
+    ),
+    # Author
+    (CREATED_BY, [_set("Person", name=None)], False, ""),
+    (CREATED_BY, [_set("Person", name=None), *TOOL], False, ""),
+    (CREATED_BY, [_set("Person", name="NOASSERTION")], False, ""),
+    (CREATED_BY, [_set("CreationInfo", createdBy=[NONE_ELEMENT])], False, ""),
+    (CREATED_BY, [_set("CreationInfo", createdBy=[SPDX_ORG_ALIAS])], True, ""),
+    (CREATED_BY, [_set("Person", type="Agent")], True, ""),
+    (NTIA_AUTHOR, [_set("Person", type="SoftwareAgent")], True, ""),
+    (FSCT_AUTHOR, [_set("Person", type="SoftwareAgent")], False, ""),
     # Dependencies
     (DEPENDENCY, [no_parts], False, ""),
     (DEPENDENCY, [no_parts, _link("dependsOn", NONE_ELEMENT)], True, ""),
@@ -101,6 +469,8 @@ def _advisory(rule_id: str, advisory: str) -> str:
 _FLAGS = {
     "DF-005": "dependencyRelationshipsProvided",
     "COMP-006": "dependencyRelationshipsProvided",
+    "DF-006": "authorNameProvided",
+    "META-001": "authorNameProvided",
 }
 
 

@@ -4,6 +4,8 @@
 
 """SPDX 2.x specific data extraction adapter."""
 
+from collections.abc import Sequence
+
 from spdx_tools.spdx.model.document import Document
 from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
@@ -51,6 +53,16 @@ class Spdx2Adapter(SbomAdapter):
         if doc_creation_info:
             return bool(getattr(doc_creation_info, "creators", []))
         return False
+
+    def has_author_of_type(self, agent_types: Sequence[str]) -> bool:
+        # SPDX 2.3.1 §6.8 "Creator field": a creator is a Person, an
+        # Organization or a Tool.
+        creation_info = getattr(self.doc, "creation_info", None)
+        return any(
+            creator.actor_type.name.capitalize() in agent_types
+            and not _is_blank(creator.name, noassertion=True)
+            for creator in getattr(creation_info, "creators", [])
+        )
 
     def check_timestamp(self) -> bool:
         # Note that the spdx-tools's parser will raise an SPDXParsingError,

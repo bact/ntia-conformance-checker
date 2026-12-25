@@ -75,4 +75,10 @@ rules:
     probe:
       name: require_document_attribute
       params: { attribute: author }
+      # Optional override: the probe to run instead on an SPDX 3 SBOM, to read
+      # what only SPDX 3 states. It is about what the probe is about (here,
+      # the document). See README.md.
+      spdx3:
+        name: require_document_property
+        params: { properties: [createdBy] }
     json_key: authorProvided

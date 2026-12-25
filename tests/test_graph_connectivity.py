@@ -852,6 +852,8 @@ _PLACEHOLDERS = [
     f"{_SPDX3_TERMS}/Core/NoAssertionElement",
     f"{_SPDX3_TERMS}/ExpandedLicensing/NoneLicense",
     f"{_SPDX3_TERMS}/ExpandedLicensing/NoAssertionLicense",
+    f"{_SPDX3_TERMS}/Licensing/None",
+    f"{_SPDX3_TERMS}/Licensing/NoAssertion",
 ]
 
 
@@ -930,12 +932,16 @@ def test_spdx2_none_and_noassertion_connect_nothing(
     assert not result.has_unknown_pointers
 
 
-def test_spdx3_spdx_organization_is_a_node(tmp_path: Path) -> None:
-    """SpdxOrganization is one real element, so it connects like any node."""
-    organization = f"{_SPDX3_TERMS}/Core/SpdxOrganization"
+_ORGANIZATION = f"{_SPDX3_TERMS}/Core/SpdxOrganization"
+
+
+@pytest.mark.parametrize("to", [_ORGANIZATION, "https://spdx.org/"])
+@pytest.mark.parametrize("from_", [_ORGANIZATION, "https://spdx.org/"])
+def test_spdx3_spdx_organization_is_a_node(tmp_path: Path, to: str, from_: str) -> None:
+    """SpdxOrganization is one real element, by either of its IRIs, so it
+    connects like any node."""
     sbom = _spdx3_checker_with(
-        tmp_path,
-        [("ROOT", "dependsOn", organization), (organization, "contains", "orphan")],
+        tmp_path, [("ROOT", "dependsOn", to), (from_, "contains", "orphan")]
     )
     assert _spdx3_element_id("orphan") in sbom.reachable_component_ids
     assert sbom.floating_component_ids == set()

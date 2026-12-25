@@ -46,6 +46,28 @@ As defined by the NTIA, the minimum elements are
 "the essential pieces that support basic SBOM functionality and will serve as
 the foundation for an evolving approach to software transparency."
 
+**A tool alone is not an author.** An SPDX 2 SBOM that names only a tool as its
+creator no longer passes `ntia` or `fsct3`; up to version 6.1.0, the tool counted
+as the author. Add a creator that is a `Person` or an `Organization`; the tool can
+stay:
+
+```json
+"creationInfo": {
+  "created": "2026-01-01T00:00:00Z",
+  "creators": ["Tool: example-1.0", "Organization: Example"]
+}
+```
+
+If you need the earlier behavior for `ntia`, stay on version 6.1.0. That does not
+help for FSCT: its `fsct3-min` passes no SPDX 2 SBOM, as it requires an SBOM type,
+which SPDX 2 does not have.
+
+FSCT 3rd ed. §2.2.1.1 "Author Name" says that the author is "not the tool". For
+`ntia` this is the reading of this checker: NTIA 2021 (IV. Minimum Elements >
+Data Fields) asks for "the name of the entity that creates the SBOM data", but
+also says that the metadata "could come from [...] some third party analysis
+tool", and SPDX 2.3.1 §6.8 "Creator field" allows a tool as the only creator.
+
 In addition to information similar to NTIA minimum elements,
 FSCT3 requires these Baseline Attributes as part of its "minimum expected":
 
@@ -68,6 +90,23 @@ Where the FSCT3 checks differ from FSCT3 "minimum expected":
 
 `fsct3` requires a unique identifier (FSCT 3rd ed. §2.2.2.4 "Unique
 Identifier").
+
+On an SPDX 3 SBOM, `ntia` and `fsct3` read this more exactly than on SPDX 2:
+
+- Author: one `createdBy` must be an agent that the SBOM defines, with a name
+  that is not blank or `NOASSERTION`, or one that it imports. A tool
+  (`createdUsing`) does not count, nor, for `fsct3`, a `SoftwareAgent` (FSCT 3rd
+  ed. §2.2.1.1 "Author Name": "not the tool"; for `ntia`, the reading of this
+  checker).
+- It cannot be `NoneElement`, `NoAssertionElement`, or an IRI that the SBOM
+  neither defines nor imports. If it is only an imported agent, an advisory
+  message says that its name is not in the document and was not verified.
+
+On an SPDX 2 SBOM, `ntia` and `fsct3` count this:
+
+- Author: one creator must be a `Person` or an `Organization` with a name that is
+  not `NOASSERTION`. An SBOM whose creators are all a `Tool` has no author, as
+  explained above.
 
 On SPDX 2 and SPDX 3, a dependency relationship to `NOASSERTION` or
 `NoAssertionElement` states that the dependencies are not known. It provides the

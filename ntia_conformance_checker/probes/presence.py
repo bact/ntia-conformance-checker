@@ -18,7 +18,11 @@ from ..model import COMPONENT_ELEMENT_IDS, DOCUMENT_ELEMENT_IDS, Finding
 from ._registry import CheckerProtocol, probe
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping, Sequence
+
+
+# The types of agent that every SBOM specification tells and that can be asked for.
+_AGENT_TYPES = ("Person", "Organization")
 
 
 @probe("require_component_attribute", attributes=COMPONENT_ELEMENT_IDS)
@@ -44,9 +48,41 @@ def require_component_attribute(
         )
 
 
-@probe("require_document_attribute", attributes=DOCUMENT_ELEMENT_IDS)
+def _check_document_params(params: Mapping[str, object]) -> None:
+    """
+    Check the ``agent_types`` param of :func:`require_document_attribute`.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If it is not a list of distinct ``_AGENT_TYPES``, or the
+            ``attribute`` is not ``author``.
+    """
+    if "agent_types" not in params:
+        return
+    types = params["agent_types"]
+    if (
+        not isinstance(types, (list, tuple))
+        or not types
+        or any(value not in _AGENT_TYPES for value in types)
+        or len(set(types)) != len(types)
+    ):
+        raise ValueError(
+            f"agent_types must be a list of distinct values from "
+            f"{list(_AGENT_TYPES)!r}; got {types!r}"
+        )
+    if params.get("attribute") != "author":
+        raise ValueError("agent_types needs the attribute 'author'")
+
+
+@probe(
+    "require_document_attribute",
+    attributes=DOCUMENT_ELEMENT_IDS,
+    validate=_check_document_params,
+)
 def require_document_attribute(
-    checker: CheckerProtocol, *, attribute: str
+    checker: CheckerProtocol, *, attribute: str, agent_types: Sequence[str] = ()
 ) -> Iterable[Finding]:
     """Require the SBOM document to declare ``attribute``.
 
@@ -58,6 +94,8 @@ def require_document_attribute(
         attribute: an element id from
             :data:`ntia_conformance_checker.model.DOCUMENT_ELEMENT_IDS`,
             e.g. ``"author"`` / ``"dependency_relationship"``.
+        agent_types: for ``"author"``, ``"Person"`` and/or ``"Organization"``:
+            only an author of one of these types with a name counts.
     """
-    if not checker.document_has(attribute):
+    if not checker.document_has(attribute, agent_types):
         yield Finding(component_id="document", component_name="")

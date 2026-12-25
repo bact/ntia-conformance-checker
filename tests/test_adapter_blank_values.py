@@ -119,6 +119,11 @@ def test_blank_values(
         pytest.param(["expandedlicensing_NoAssertionLicense"], True, id="compact"),
         pytest.param([NONE_ELEMENT], False, id="NoneElement"),
         pytest.param([NO_ASSERTION_LICENSE], True, id="NoAssertionLicense"),
+        pytest.param(
+            ["https://spdx.org/rdf/3.0.1/terms/Licensing/NoAssertion"],
+            False,
+            id="NoAssertionLicense-alias",
+        ),
         pytest.param([MIT], False, id="MIT"),
         pytest.param([NO_ASSERTION_LICENSE, MIT], False, id="mixed"),
         pytest.param([EXPR_ID], True, id="expression-NOASSERTION"),

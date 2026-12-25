@@ -19,7 +19,36 @@ from spdx_tools.spdx.validation.validation_message import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
+
+
+_LICENSING = "https://spdx.org/rdf/3.0.1/terms/Licensing/"
+_LICENSE_INDIVIDUALS = spdx3.expandedlicensing_IndividualLicensingInfo.NAMED_INDIVIDUALS
+
+#: Every other IRI of an individual in the SPDX 3.0.1 model, with the IRI of
+#: the individual that it is ``owl:sameAs``: NoneLicense and NoAssertionLicense
+#: (ExpandedLicensing/Individuals), and SpdxOrganization (Core/Individuals).
+SPDX3_INDIVIDUAL_ALIASES: dict[str, str] = {
+    f"{_LICENSING}None": _LICENSE_INDIVIDUALS["NoneLicense"],
+    f"{_LICENSING}NoAssertion": _LICENSE_INDIVIDUALS["NoAssertionLicense"],
+    "https://spdx.org/": spdx3.Organization.NAMED_INDIVIDUALS["SpdxOrganization"],
+}
+
+
+def _with_aliases(iris: Iterable[str]) -> frozenset[str]:
+    """
+    Add the aliases of individuals to their IRIs.
+
+    Args:
+        iris: IRIs of SPDX 3 individuals.
+
+    Returns:
+        frozenset[str]: The IRIs and those in ``SPDX3_INDIVIDUAL_ALIASES`` that
+            are the same as one of them.
+    """
+    known = frozenset(iris)
+    aliases = SPDX3_INDIVIDUAL_ALIASES.items()
+    return known | {alias for alias, iri in aliases if iri in known}
 
 
 #: SPDX 3.0.1 individuals for no value or an unknown value, not an element:
@@ -27,8 +56,8 @@ if TYPE_CHECKING:
 #: zero"), NoAssertionElement ("a set of Elements of unknown identify or
 #: cardinality (number)"), ExpandedLicensing NoneLicense ("no license is
 #: present") and NoAssertionLicense ("no assertion can be made about its
-#: actual value").
-SPDX3_NONE_AND_NOASSERTION_IRIS: frozenset[str] = frozenset(
+#: actual value"), with the aliases of the last two.
+SPDX3_NONE_AND_NOASSERTION_IRIS: frozenset[str] = _with_aliases(
     iri
     for cls in (
         spdx3.IndividualElement,
@@ -38,10 +67,10 @@ SPDX3_NONE_AND_NOASSERTION_IRIS: frozenset[str] = frozenset(
 )
 
 #: SPDX 3.0.1 individuals a document may refer to without defining them: the
-#: none and no-assertion values above, and ``SpdxOrganization``.
+#: none and no-assertion values above, and ``SpdxOrganization`` with its alias.
 SPDX3_INDIVIDUAL_ELEMENT_IRIS: frozenset[str] = (
     SPDX3_NONE_AND_NOASSERTION_IRIS
-    | frozenset(spdx3.Organization.NAMED_INDIVIDUALS.values())
+    | _with_aliases(spdx3.Organization.NAMED_INDIVIDUALS.values())
 )
 
 

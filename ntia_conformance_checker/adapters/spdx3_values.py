@@ -9,7 +9,10 @@ from typing import Any
 
 from spdx_python_model.bindings import v3_0_1 as spdx3
 
-from ntia_conformance_checker.spdx3_utils import get_spdx3_attribute_name
+from ntia_conformance_checker.spdx3_utils import (
+    SPDX3_INDIVIDUAL_ALIASES,
+    get_spdx3_attribute_name,
+)
 
 from .adapter_interface import is_blank_string
 
@@ -17,7 +20,7 @@ _ELEMENT_INDIVIDUALS = spdx3.IndividualElement.NAMED_INDIVIDUALS
 _LICENSE_INDIVIDUALS = spdx3.expandedlicensing_IndividualLicensingInfo.NAMED_INDIVIDUALS
 
 # No-assertion individuals: the IRIs of NoAssertionElement and NoAssertionLicense,
-# and their compact names.
+# the alias of the latter, and the compact names of both.
 # None individuals state "none", so are not blank.
 _BLANK_INDIVIDUALS: frozenset[str] = frozenset(
     {
@@ -25,6 +28,11 @@ _BLANK_INDIVIDUALS: frozenset[str] = frozenset(
         _LICENSE_INDIVIDUALS["NoAssertionLicense"],
         "NoAssertionElement",
         "expandedlicensing_NoAssertionLicense",
+    }
+    | {
+        alias
+        for alias, iri in SPDX3_INDIVIDUAL_ALIASES.items()
+        if iri.endswith("/NoAssertionLicense")
     }
 )
 
@@ -56,7 +64,7 @@ def _is_blank_ref(value: object) -> bool:
 
     A reference is blank when it is blank per :func:`_is_blank` (with
     ``noassertion``), or when it points to ``NoAssertionElement`` or
-    ``NoAssertionLicense``, as an IRI or an element object.
+    ``NoAssertionLicense`` (or its alias), as an IRI or an element object.
 
     Args:
         value: The reference to check (IRI string or element object).

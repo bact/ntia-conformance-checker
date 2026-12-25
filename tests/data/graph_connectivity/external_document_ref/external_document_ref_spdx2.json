@@ -6,7 +6,8 @@
   "documentNamespace": "https://example.com/spdxdocs/external-document-ref",
   "creationInfo": {
     "creators": [
-      "Tool: ntia-conformance-checker-tests"
+      "Tool: ntia-conformance-checker-tests",
+      "Person: Example"
     ],
     "created": "2026-11-12T00:00:00Z"
   },

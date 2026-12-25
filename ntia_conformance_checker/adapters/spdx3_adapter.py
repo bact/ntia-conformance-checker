@@ -16,6 +16,8 @@ from spdx_tools.spdx.validation.validation_message import (
 
 from ntia_conformance_checker.graph_utils import _collect_spdx3_known_and_package_ids
 from ntia_conformance_checker.spdx3_utils import (
+    SPDX3_INDIVIDUAL_ALIASES,
+    SPDX3_INDIVIDUAL_ELEMENT_IRIS,
     SPDX3_NONE_AND_NOASSERTION_IRIS,
     get_all_packages,
     get_spdx3_element_id,
@@ -43,10 +45,17 @@ class Spdx3Adapter(SbomAdapter):
     """Adapter for extracting data from SPDX 3.x documents."""
 
     def __init__(
-        self, object_set: spdx3.SHACLObjectSet, spdx3_doc: spdx3.SpdxDocument | None
+        self,
+        object_set: spdx3.SHACLObjectSet,
+        spdx3_doc: spdx3.SpdxDocument | None,
+        count_imported: bool = True,
     ) -> None:
         self.object_set = object_set
         self.spdx3_doc = spdx3_doc
+        self._count_imported = count_imported
+
+    def without_imported(self) -> SbomAdapter:
+        return Spdx3Adapter(self.object_set, self.spdx3_doc, count_imported=False)
 
     def get_doc_spec_version(self) -> str | None:
         doc_creation_info = getattr(self.spdx3_doc, "creationInfo", None)
@@ -59,6 +68,9 @@ class Spdx3Adapter(SbomAdapter):
         if doc_creation_info:
             return bool(getattr(doc_creation_info, "createdBy", []))
         return False
+
+    def has_author_of_type(self, agent_types: Sequence[str]) -> bool:
+        return self.document_declares([f"createdBy@{name}" for name in agent_types])
 
     def check_timestamp(self) -> bool:
         doc_creation_info = getattr(self.spdx3_doc, "creationInfo", None)
@@ -147,7 +159,11 @@ class Spdx3Adapter(SbomAdapter):
             for from_id, to_ids in iter_relationships_by_type(
                 self.object_set, "hasConcludedLicense"
             )
-            if any(not self._is_blank_license(to_id) for to_id in to_ids)
+            # The alias of NoAssertionLicense counts as a license here
+            if any(
+                to_id in SPDX3_INDIVIDUAL_ALIASES or not self._is_blank_license(to_id)
+                for to_id in to_ids
+            )
         }
 
         return [
@@ -181,6 +197,15 @@ class Spdx3Adapter(SbomAdapter):
         the packages that it defines."""
         return _collect_spdx3_known_and_package_ids(self.object_set)
 
+    def _is_known(self, spdx_id: str) -> bool:
+        """Check if the document or the SPDX 3 model defines an element, or, if
+        imported elements count, the document imports it."""
+        return spdx_id in self._known_and_package_ids[0] and (
+            self._count_imported
+            or spdx_id in SPDX3_INDIVIDUAL_ELEMENT_IRIS
+            or self.object_set.find_by_id(spdx_id) is not None
+        )
+
     def _refers_to_something(self, ref: object) -> bool:
         """
         Check if a reference to an element says something.
@@ -189,16 +214,15 @@ class Spdx3Adapter(SbomAdapter):
             ref: The reference: an element or its IRI.
 
         Returns:
-            bool: True if the document defines or imports the element
+            bool: True if the document defines or imports the element (but
+                see :meth:`without_imported`)
                 and it is not a no-assertion individual or a blank license
                 expression. The none individuals count, as they state that there
                 is none.
         """
         ref_id = get_spdx3_element_id(ref)
         # An element can also be nested in another object
-        found = (
-            isinstance(ref, spdx3.Element) or ref_id in self._known_and_package_ids[0]
-        )
+        found = isinstance(ref, spdx3.Element) or self._is_known(ref_id)
         return found and not (
             self._is_blank_license(ref_id) or is_blank_license_expression(ref)
         )

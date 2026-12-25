@@ -261,12 +261,12 @@ def test_sbomchecker_missing_unique_identifiers(test_file: str) -> None:
 
 
 def test_sbomchecker_tern_photon_example() -> None:
-    """Check that SBOM from Tern for Photon has an author."""
+    """Check that SBOM from Tern for Photon has a tool as creator, not an author."""
     test_file = os.path.join(
         os.path.dirname(__file__), "data", "SPDXSBOMExampleTests", "photon.spdx.tag"
     )
     sbom = sbom_checker.SbomChecker(test_file)
-    assert sbom.doc_author
+    assert not sbom.doc_author
     assert _component_names(sbom.components_without_versions) == [
         "5e94941e3961b26645fbfdc71a59d439537b98417546bfdab35fa074f121eb15",
         "bash",

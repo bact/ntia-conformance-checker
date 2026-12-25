@@ -21,6 +21,7 @@ from .constants import (
     TraversalDirection,
 )
 from .spdx3_utils import (
+    SPDX3_INDIVIDUAL_ALIASES,
     SPDX3_INDIVIDUAL_ELEMENT_IRIS,
     SPDX3_NONE_AND_NOASSERTION_IRIS,
     get_spdx3_element_id,
@@ -539,10 +540,15 @@ def _extract_spdx3_relationship_edges(obj: spdx3.Relationship, graph: _Graph) ->
     # None and no-assertion values (SPDX3_NONE_AND_NOASSERTION_IRIS) are not
     # elements, and unrelated relationships share them, so they get no
     # traversal edges; the written relationship still checks the other end.
-    # SpdxOrganization is one real element and stays a node.
+    # SpdxOrganization is one real element, so it is one node by either IRI.
     if from_id in SPDX3_NONE_AND_NOASSERTION_IRIS:
         return
-    to_ids = [t for t in to_ids if t not in SPDX3_NONE_AND_NOASSERTION_IRIS]
+    from_id = SPDX3_INDIVIDUAL_ALIASES.get(from_id, from_id)
+    to_ids = [
+        SPDX3_INDIVIDUAL_ALIASES.get(t, t)
+        for t in to_ids
+        if t not in SPDX3_NONE_AND_NOASSERTION_IRIS
+    ]
     if direction is TraversalDirection.ALONG:
         graph.traversal_edges.setdefault(from_id, []).extend(to_ids)
     else:

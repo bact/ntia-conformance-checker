@@ -3,19 +3,127 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Checks that the probe of a rule fits the rule and the spec."""
+"""Checks that the probe of a rule, and its overrides, fit the rule and the spec."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, get_args
 
 from .constants import SUPPORTED_SBOM_SPECS
 from .model import NO_ASSERTION_ELEMENT_IDS
-from .probes import runs_on
+from .probes import check_params, lookup, runs_on
 from .spec import Acceptance
 
 if TYPE_CHECKING:
     from .spec import ProbeRef, Spec, SpecRule
+
+
+def _kinds_text(ref: ProbeRef) -> str:
+    """Name what a probe is about: the document, or the kinds of component."""
+    return ", ".join(map(repr, sorted(ref.component_kinds) or ["document"]))
+
+
+def _unshared_attributes(rule: SpecRule, sbom_spec: str) -> set[str]:
+    """
+    Get the elements that a rule reads without sharing its result for them.
+
+    Args:
+        rule: A rule of a spec.
+        sbom_spec: An SBOM specification.
+
+    Returns:
+        set[str]: The ``attribute`` that the probe for ``sbom_spec`` reads as an
+            override; that of the rule's own ``probe`` is not one, as its
+            result is what the reports show.
+    """
+    probe = rule.probe_for(sbom_spec)
+    if probe is None or probe is rule.probe:
+        return set()
+    attribute = probe.params.get("attribute")
+    return {str(attribute)} if attribute else set()
+
+
+def _other_reader_problem(
+    spec: Spec, rule: SpecRule, probe: ProbeRef, sbom_spec: str
+) -> str:
+    """
+    Find a rule that would not agree with an override on what an element has.
+
+    Args:
+        spec: The spec of the rule.
+        rule: A rule of the spec.
+        probe: Its ``probe``, which has an override for ``sbom_spec``.
+        sbom_spec: The SBOM specification of the override.
+
+    Returns:
+        str: The problem with the first other rule whose ``probe`` reads the
+            same ``attribute`` with another override for ``sbom_spec``, or
+            none, or that reads it on ``sbom_spec`` in an override, which does
+            not see what this override finds; empty if there is no such rule,
+            or ``probe`` reads no ``attribute``.
+    """
+    attribute = probe.params.get("attribute")
+    override = probe.overrides[sbom_spec]
+    for other in spec.rules:
+        if attribute is None or other is rule or other.probe is None:
+            continue
+        if attribute in _unshared_attributes(other, sbom_spec):
+            return (
+                f"rule {other.slug!r} reads {attribute!r} in an override, which "
+                f"does not see what the override for {sbom_spec!r} finds"
+            )
+        reads = other.probe.params.get("attribute")
+        if reads == attribute and other.probe.overrides.get(sbom_spec) != override:
+            return (
+                f"rule {other.slug!r} reads {attribute!r} too, with another "
+                f"override for {sbom_spec!r} or none; reports show one result for "
+                f"an element"
+            )
+    return ""
+
+
+def _override_problem(
+    spec: Spec, rule: SpecRule, probe: ProbeRef, sbom_spec: str
+) -> str:
+    """
+    Find what is wrong with one override of the probe of a rule.
+
+    Args:
+        spec: The spec of the rule.
+        rule: A rule of the spec.
+        probe: Its ``probe``, which has an override for ``sbom_spec``.
+        sbom_spec: The SBOM specification of the override.
+
+    Returns:
+        str: The problem; empty if there is none.
+    """
+    override = probe.overrides[sbom_spec]
+    kinds = [_kinds_text(ref) for ref in (override, probe)]
+    others = set(spec.sbom_specs or SUPPORTED_SBOM_SPECS) - {sbom_spec}
+    what = f"the override for {sbom_spec!r}"
+    problem = ""
+    if sbom_spec not in SUPPORTED_SBOM_SPECS:
+        problem = (
+            f"{what} is for no SBOM specification; "
+            f"use one of {sorted(SUPPORTED_SBOM_SPECS)!r}"
+        )
+    elif override.overrides:
+        problem = f"{what} cannot have overrides"
+    elif rule.status != "active":
+        problem = f"the rule is not active, so {what} never runs"
+    elif not spec.covers_sbom_spec(sbom_spec) or not others:
+        problem = (
+            f"{what} needs a spec that is checked on {sbom_spec!r} and on another "
+            f"SBOM specification; sbom_specs is {list(spec.sbom_specs)!r}"
+        )
+    elif override == replace(probe, overrides={}):
+        problem = f"{what} is the same as the probe"
+    elif kinds[0] != kinds[1]:
+        problem = f"{what} is about {kinds[0]}, but the probe is about {kinds[1]}"
+    else:
+        problem = _other_reader_problem(spec, rule, probe, sbom_spec)
+    return problem
 
 
 def acceptance_values_problem(values: object) -> str:
@@ -47,21 +155,69 @@ def _acceptance_problem(ref: ProbeRef) -> str:
     Find what is wrong with the ``accept_with_advisory`` of a probe.
 
     Args:
-        ref: The probe of a rule.
+        ref: The probe of a rule, or an override of it.
 
     Returns:
-        str: The problem; empty if there is none. What it accepts is said of an
-            element in ``NO_ASSERTION_ELEMENT_IDS``.
+        str: The problem; empty if there is none. What it accepts is a value of
+            an SPDX 3 property that the probe reads (``imported``), or is said
+            of an element in ``NO_ASSERTION_ELEMENT_IDS`` (``no_assertion``).
     """
     problem = acceptance_values_problem(ref.accept_with_advisory)
     if problem or not ref.accept_with_advisory:
         return problem
-    if ref.params.get("attribute") not in NO_ASSERTION_ELEMENT_IDS:
+    try:
+        lookup(ref.name)
+        check_params(ref.name, ref.params)
+    except (KeyError, ValueError) as err:  # No such probe, or bad values.
+        return f"probe {ref.name!r}: {err.args[0]}"
+    if ref.params.get("attribute") in NO_ASSERTION_ELEMENT_IDS:
+        if "imported" in ref.accept_with_advisory:
+            problem = "accept_with_advisory: only no_assertion fits this attribute"
+    elif not ref.params.get("properties"):
         problem = (
-            f"accept_with_advisory needs a probe of an attribute in "
-            f"{sorted(NO_ASSERTION_ELEMENT_IDS)!r}; got {ref.name!r}"
+            f"accept_with_advisory needs a probe of SPDX 3 properties, or of an "
+            f"attribute in {sorted(NO_ASSERTION_ELEMENT_IDS)!r}; got {ref.name!r}"
         )
+    elif "no_assertion" in ref.accept_with_advisory:
+        problem = "accept_with_advisory: only imported fits these properties"
     return problem
+
+
+def _reading(probe: ProbeRef) -> tuple[object, ...]:
+    """Get what decides, besides the ``attribute``, what a probe finds: its other
+    params."""
+    params = {k: v for k, v in probe.params.items() if k != "attribute"}
+    types = params.get("agent_types")
+    if isinstance(types, (list, tuple)):  # Their order says nothing
+        params["agent_types"] = sorted(types, key=str)
+    return (params,)
+
+
+def _other_params_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
+    """
+    Find a rule that reads the same element in another way.
+
+    Args:
+        spec: The spec of the rule.
+        rule: A rule of the spec.
+        probe: Its ``probe``.
+
+    Returns:
+        str: The problem with the first other rule whose ``probe`` reads the
+            same ``attribute`` with other params; empty if there is none, or
+            ``probe`` reads no ``attribute``.
+    """
+    attribute = probe.params.get("attribute")
+    for other in spec.rules:
+        if attribute is None or other is rule or other.probe is None:
+            continue
+        reads = other.probe.params.get("attribute")
+        if reads == attribute and _reading(other.probe) != _reading(probe):
+            return (
+                f"rule {other.slug!r} reads {attribute!r} too, with other params; "
+                f"reports show one result for an element"
+            )
+    return ""
 
 
 def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
@@ -79,28 +235,47 @@ def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
     if rule.status != "active":
         return ""
     for sbom_spec in filter(spec.covers_sbom_spec, sorted(SUPPORTED_SBOM_SPECS)):
-        ref = rule.probe
-        if ref and not runs_on(ref.name, sbom_spec):
+        probe = rule.probe_for(sbom_spec)
+        if probe and not runs_on(probe.name, sbom_spec):
             return (
-                f"probe {ref.name!r} reads SPDX 3 only, but would run on "
-                f"{sbom_spec!r}; set sbom_specs to ['spdx3']"
+                f"probe {probe.name!r} reads SPDX 3 only, but would run on "
+                f"{sbom_spec!r}; set sbom_specs to ['spdx3'], or use it in "
+                f"an override for 'spdx3' only"
             )
     return ""
 
 
 def probe_problem(spec: Spec, rule: SpecRule) -> str:
     """
-    Find what is wrong with the probe of a rule.
+    Find what is wrong with the probe of a rule, and with its overrides.
 
     Args:
         spec: The spec of the rule.
         rule: A rule of the spec.
 
     Returns:
-        str: The first problem; empty if there is none. A probe with
+        str: The first problem; empty if there is none. An override is for an
+            SBOM specification that the spec is checked on, next to another;
+            it has no overrides, runs (the rule is active), differs from the
+            probe and is about what the probe is about. Reports show one
+            result for an element, so the rules whose ``probe`` reads the same
+            ``attribute`` have the same override for a specification and the
+            same params, and no override that runs on it reads the
+            ``attribute``. A probe with
             ``accept_with_advisory`` fits :func:`_acceptance_problem`. A probe
             that reads SPDX 3 only does not run on another specification.
     """
     if rule.probe is None:
         return ""
-    return _acceptance_problem(rule.probe) or _sbom_spec_problem(spec, rule)
+    for ref in (rule.probe, *rule.probe.overrides.values()):
+        problem = _acceptance_problem(ref)
+        if problem:
+            return problem
+    problem = _other_params_problem(spec, rule, rule.probe)
+    if problem:
+        return problem
+    for sbom_spec in rule.probe.overrides:
+        problem = _override_problem(spec, rule, rule.probe, sbom_spec)
+        if problem:
+            return problem
+    return _sbom_spec_problem(spec, rule)

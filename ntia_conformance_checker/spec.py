@@ -37,6 +37,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .model import COMPONENT_ELEMENT_IDS
+
 Status = Literal["active", "catalogue-only", "tbd"]
 """Per-rule emission status.
 
@@ -58,12 +60,15 @@ the CLI log/verbosity threshold.  ``note`` is the informational band (logs and
 tool notifications); no rule provision maps to it.
 """
 
-Acceptance = Literal["no_assertion"]
+Acceptance = Literal["no_assertion", "imported"]
 """What a rule can accept with an advisory message, as it says little.
 
 * ``no_assertion`` -- an element states "no assertion" instead of a value.  A
   ``dependency_relationship`` is present all the same; without this, there is
   no message.
+* ``imported`` -- the only evidence is an element that the SBOM imports, so its
+  name and other properties are not in the SBOM.  Without it, the evidence
+  counts and there is no message.
 """
 
 Provision = Literal["requirement", "recommendation", "permission"]
@@ -103,10 +108,25 @@ class ProbeRef:
     functions declare every accepted parameter explicitly, and the loader
     rejects params that do not fit the probe's signature."""
 
+    overrides: dict[str, ProbeRef] = field(default_factory=dict)
+    """Probes to run instead of this one on some SBOM specifications, keyed by
+    the id of the specification, e.g. ``"spdx3"``; treat as read-only.  Loaded
+    from the keys of that name in the ``probe:`` block.  An override is about
+    what this probe is about, and has no overrides itself.  This probe runs on
+    every other SBOM, and is the one that identifies the rule: its element,
+    labels and report keys."""
+
     accept_with_advisory: tuple[Acceptance, ...] = ()
     """What passes the probe with an advisory message; see :data:`Acceptance`.
-    For probes that read an element in
+    For probes of the ``properties`` of SPDX 3, or that read an element in
     :data:`~.model.NO_ASSERTION_ELEMENT_IDS`."""
+
+    @property
+    def component_kinds(self) -> tuple[str, ...]:
+        """The kind of component that the probe is about: ``component`` with the
+        ``attribute`` of one; empty if it is about the document."""
+        about = str(self.params.get("attribute")) in COMPONENT_ELEMENT_IDS
+        return ("component",) if about else ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -325,6 +345,21 @@ class SpecRule:
     probe: ProbeRef | None = None
     """Probe to run for this rule.  ``None`` for catalogue-only and TBD
     rules (they appear in the catalogue but no probe is invoked)."""
+
+    def probe_for(self, sbom_spec: str) -> ProbeRef | None:
+        """
+        Get the probe that evaluates the rule on an SBOM specification.
+
+        Args:
+            sbom_spec: The SBOM specification, e.g. ``"spdx3"``.
+
+        Returns:
+            ProbeRef | None: The override of :attr:`probe` for the
+                specification if it has one, else :attr:`probe`.
+        """
+        if self.probe is None:
+            return None
+        return self.probe.overrides.get(sbom_spec, self.probe)
 
     # -- Output mappings --------------------------------------------------
 

@@ -7,6 +7,9 @@
 
 # pylint: disable=missing-function-docstring,import-error
 
+import re
+from pathlib import Path
+
 import pytest
 from spdx_python_model.bindings import v3_0_1 as spdx3
 from spdx_tools.spdx.model.relationship import RelationshipType
@@ -20,6 +23,7 @@ from ntia_conformance_checker.constants import (
     TraversalDirection,
 )
 from ntia_conformance_checker.spdx3_utils import (
+    SPDX3_INDIVIDUAL_ALIASES,
     SPDX3_INDIVIDUAL_ELEMENT_IRIS,
     SPDX3_NONE_AND_NOASSERTION_IRIS,
 )
@@ -93,11 +97,32 @@ def test_deprecated_relationship_sets_are_unchanged() -> None:
 
 
 def test_spdx3_none_and_noassertion_iris() -> None:
-    """The placeholders are the four none and no-assertion individuals only."""
+    """The placeholders are the four none and no-assertion individuals, and the
+    aliases of two, only; the alias of SpdxOrganization is an element."""
     assert {iri.rsplit("/", 1)[-1] for iri in SPDX3_NONE_AND_NOASSERTION_IRIS} == {
         "NoneElement",
         "NoAssertionElement",
         "NoneLicense",
         "NoAssertionLicense",
+        "None",
+        "NoAssertion",
     }
-    assert SPDX3_NONE_AND_NOASSERTION_IRIS < SPDX3_INDIVIDUAL_ELEMENT_IRIS
+    assert {*SPDX3_NONE_AND_NOASSERTION_IRIS, "https://spdx.org/"} < (
+        SPDX3_INDIVIDUAL_ELEMENT_IRIS
+    )
+
+
+def test_spdx3_individual_aliases_are_those_of_the_model() -> None:
+    """Every ``owl:sameAs`` of the SPDX 3.0.1 model is in the alias table."""
+    model = Path(__file__).parents[1] / "refs/spdx/spdx-model-3.0.1.ttl"
+    if not model.is_file():
+        pytest.skip("refs/ is not in the sdist")
+    statements = [
+        re.search(r"^\w+:(\w+) .*owl:sameAs <([^>]+)>", block, re.DOTALL)
+        for block in model.read_text(encoding="utf-8").split("\n\n")
+        if "owl:sameAs" in block
+    ]
+    assert {found[2]: found[1] for found in statements if found} == {
+        alias: iri.rsplit("/", 1)[-1] for alias, iri in SPDX3_INDIVIDUAL_ALIASES.items()
+    }
+    assert None not in statements

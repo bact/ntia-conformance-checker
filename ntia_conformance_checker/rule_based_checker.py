@@ -16,7 +16,11 @@ from spdx_tools.spdx.validation.validation_message import (
 )
 
 from .acceptance import accept
-from .base_checker import _COMPONENT_ELEMENT_ATTRS, BaseChecker
+from .base_checker import (
+    _COMPONENT_ELEMENT_ATTRS,
+    _DOCUMENT_ELEMENT_ATTRS,
+    BaseChecker,
+)
 from .constants import DEFAULT_SBOM_SPEC
 from .model import COMPONENT_ELEMENT_IDS, Finding, RuleResult
 from .probes import check_params, lookup
@@ -56,8 +60,10 @@ class RuleBasedChecker(BaseChecker):
     Checker that evaluates the rules of a :class:`~.spec.Spec`.
 
     Each active rule at or below the chosen maturity level is evaluated once,
-    by its probe, when the checker is created. Only rules with the
-    ``requirement`` provision affect the verdict; the others are only reported.
+    when the checker is created: by the override of its probe for the SBOM
+    specification of the document if it has one, else by its probe. Only rules
+    with the ``requirement`` provision affect the verdict; the others are only
+    reported.
     A spec without such a rule accepts every valid, complete document.
 
     The text and HTML reports are made for the registered standards only;
@@ -104,6 +110,8 @@ class RuleBasedChecker(BaseChecker):
         self._maturity = self._spec.resolve_maturity(maturity)
         for rule in self._spec.active_rules(self._maturity):
             self._probe(rule, rule.probe)
+            for override in rule.probe.overrides.values() if rule.probe else ():
+                self._probe(rule, override)
         # BaseChecker.__init__ reads MIN_ELEMENTS to list the components
         # that miss information; a subclass may set its own baseline list,
         # also an empty one.
@@ -121,6 +129,7 @@ class RuleBasedChecker(BaseChecker):
         self._rule_results = {
             result.rule_id: result for result in map(self._result, self._spec.rules)
         }
+        self._adopt_rule_results()
         self.compliant = bool(self.doc) and self.check_compliance()
         self._report_empty_maturity_levels()
         self._report_uncovered_sbom_spec()
@@ -296,7 +305,8 @@ class RuleBasedChecker(BaseChecker):
 
     def _check_probes(self) -> None:
         """
-        Check that every probe fits its rule and the spec.
+        Check that every probe, and every override of it, fits its rule and the
+        spec.
 
         Raises:
             ValueError: If one does not; see :func:`.spec_probes.probe_problem`.
@@ -305,6 +315,37 @@ class RuleBasedChecker(BaseChecker):
             problem = probe_problem(self._spec, rule)
             if problem:
                 raise ValueError(f"{self._where(rule)}: {problem}")
+
+    def _adopt_rule_results(self) -> None:
+        """
+        Give the results that the reports share what the rules found.
+
+        The list of components without an element, or the flag of a document
+        element, is filled before the rules are evaluated, for every component.
+        For an element that a rule read, it takes the findings of the rule, so
+        that the lists of missing information and the JSON report agree with the
+        rule result: a rule can have an override of its probe. The SBOM types
+        are what the document states, not a flag, so they are left as they are.
+        """
+        adopted = False
+        for rule in self._spec.active_rules(self._maturity):
+            result = self._result_of(rule)
+            if (
+                rule.probe is None
+                or result.outcome not in ("present", "missing")
+                or result.findings in ((_UNPARSED,), (_NOT_EVALUATED,))
+            ):
+                continue  # The rule found nothing about the element itself
+            attribute = str(rule.probe.params.get("attribute"))
+            flag = _DOCUMENT_ELEMENT_ATTRS.get(attribute, "")
+            if attribute in _COMPONENT_ELEMENT_ATTRS:
+                missing = [(f.component_name, f.component_id) for f in result.findings]
+                setattr(self, _COMPONENT_ELEMENT_ATTRS[attribute], missing)
+                adopted = True
+            elif isinstance(getattr(self, flag, None), bool):
+                setattr(self, flag, not result.findings)
+        if adopted:
+            self.all_components_without_info = self._get_all_components_without_info()
 
     def _report_uncovered_sbom_spec(self) -> None:
         """
@@ -407,7 +448,7 @@ class RuleBasedChecker(BaseChecker):
 
         Args:
             rule: An active rule of the spec.
-            ref: Its ``probe``.
+            ref: Its ``probe``, or an override of it.
 
         Returns:
             Callable[[], Iterable[Finding]]: The probe, given this checker and
@@ -436,7 +477,7 @@ class RuleBasedChecker(BaseChecker):
 
     def _evaluate(self, rule: SpecRule) -> list[Finding]:
         """
-        Run the probe of a rule.
+        Run the probe of a rule for the SBOM specification of the document.
 
         Args:
             rule: An active rule of the spec.
@@ -449,7 +490,7 @@ class RuleBasedChecker(BaseChecker):
             ValueError: If the checker does not evaluate the rule's element on
                 this SBOM specification.
         """
-        ref = rule.probe
+        ref = rule.probe_for(self.sbom_spec)
         probe = self._probe(rule, ref)
         try:
             findings = list(probe())
@@ -476,7 +517,9 @@ class RuleBasedChecker(BaseChecker):
         """
         findings, accepted = accept(self, ref, findings)
         texts: dict[Acceptance, str] = {
-            "no_assertion": 'stated as not known ("no assertion")'
+            "no_assertion": 'stated as not known ("no assertion")',
+            "imported": "given only by an element that the SBOM imports, whose name "
+            "is not in this document and was not verified",
         }
         for value, text in texts.items():
             self._advise(rule, text, accepted.get(value, set()))
@@ -490,16 +533,17 @@ class RuleBasedChecker(BaseChecker):
             rule: The rule.
             text: What the message says about the element of the rule.
             ids: The SPDX IDs of the components, or other elements, that it is
-                about.
+                about, or ``document``.
         """
         if not ids:
             return
         what = rule.element_description or rule.element_id or rule.slug
         text = f"Advisory: {what} {text} ({self._spec.rule_id(rule)})"
-        names = self.adapter.get_element_names()
-        only_components = ids <= self.reachable_component_ids
-        text += f", for these {'components' if only_components else 'elements'}: "
-        text += ", ".join(sorted(names.get(i) or i for i in ids))
+        if ids != {"document"}:
+            names = self.adapter.get_element_names()
+            only_components = ids <= self.reachable_component_ids
+            text += f", for these {'components' if only_components else 'elements'}: "
+            text += ", ".join(sorted(names.get(i) or i for i in ids))
         self._conformance_messages.append(
             ValidationMessage(f"{text}.", ValidationContext())
         )

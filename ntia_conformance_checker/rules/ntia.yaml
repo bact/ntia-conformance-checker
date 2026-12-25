@@ -124,6 +124,20 @@ rules:
       params: { attribute: dependency_relationship }
     json_key: dependencyRelationshipsProvided
 
+  # On SPDX 3 the author must say something: `createdBy` is an agent that the
+  # SBOM defines, with a name that is not `NOASSERTION`, or one that it
+  # imports, with an advisory. `NoneElement` does not count: the element is "the
+  # name of the entity that creates the SBOM data" (NTIA 2021 IV. Minimum
+  # Elements > Data Fields > Author of SBOM Data).
+  # That a tool alone is no author is the reading of this checker, not a statement
+  # of NTIA 2021, which says of the same element that the source of the metadata
+  # "could come from [...] some third party analysis tool". Only FSCT 3rd ed.
+  # §2.2.1.1 "Author Name" says "not the tool"; `ntia` reads the author in the
+  # same way. So `createdUsing` is not read on SPDX 3 (SPDX 3.0.1
+  # Core/Properties/createdBy, Core/Classes/Agent, Core/Classes/CreationInfo), and
+  # on SPDX 2 the author is a creator that is a `Person` or an `Organization`,
+  # with a name that is not blank or `NOASSERTION`, though SPDX 2.3.1 §6.8
+  # "Creator field" allows a `Tool` as the only creator.
   - number: 6
     slug: ntia-sbom-author-missing
     spec_category: data-fields
@@ -136,7 +150,11 @@ rules:
     warning: An SBOM should have an author name.
     probe:
       name: require_document_attribute
-      params: { attribute: author }
+      params: { attribute: author, agent_types: [Person, Organization] }
+      spdx3:
+        name: require_document_property
+        accept_with_advisory: [imported]
+        params: { properties: [createdBy] }
     json_key: authorNameProvided
 
   - number: 7

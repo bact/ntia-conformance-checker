@@ -4,6 +4,7 @@ SPDXID: SPDXRef-DOCUMENT
 DocumentName: single-package-depends-on-noassertion
 DocumentNamespace: https://example.com/spdxdocs/single-package-depends-on-noassertion
 Creator: Tool: example
+Creator: Person: Example
 Created: 2026-01-01T00:00:00Z
 
 Relationship: SPDXRef-DOCUMENT DESCRIBES SPDXRef-Package-App

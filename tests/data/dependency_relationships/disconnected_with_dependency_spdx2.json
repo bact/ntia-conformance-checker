@@ -6,7 +6,8 @@
   "documentNamespace": "https://example.com/spdxdocs/disconnected-with-dependency",
   "creationInfo": {
     "creators": [
-      "Tool: ntia-conformance-checker-tests"
+      "Tool: ntia-conformance-checker-tests",
+      "Person: Example"
     ],
     "created": "2026-11-18T00:00:00Z"
   },

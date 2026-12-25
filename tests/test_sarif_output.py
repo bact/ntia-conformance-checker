@@ -172,6 +172,8 @@ def test_other_outcomes(changes: dict[str, Any], kind: str, level: str) -> None:
     """Kind and level follow the provision and the outcome."""
     spec = get_spec("ntia")
     rule = spec.rules[0]
+    assert rule.probe
+    rule = replace(rule, probe=replace(rule.probe, overrides={}))
     if "provision" in changes:
         rule = replace(rule, **changes)
         changes = {}

@@ -53,6 +53,19 @@ maturity_levels:
 rules:
   # ---- SBOM Meta-Information (§2.2.1) ----------------------------------
 
+  # On SPDX 3 the author must say something: `createdBy` is an agent that the
+  # SBOM defines, with a name that is not `NOASSERTION`, or one that it
+  # imports. `NoneElement` does not count: "An SBOM must list the entity
+  # that prompted the creation of the SBOM" (FSCT 3rd ed. §2.2.1.1 "Author
+  # Name", Minimum Expected).
+  # The author is an "entity (e.g., person or organization but not the tool)",
+  # so neither a tool (`createdUsing`) nor a `SoftwareAgent` is one (SPDX 3.0.1
+  # Core/Properties/createdBy, Core/Classes/Agent, Core/Classes/SoftwareAgent,
+  # Core/Classes/CreationInfo). The type and the name of an imported agent are
+  # not in the SBOM, so it counts, with an advisory.
+  # On SPDX 2, likewise, it is a creator that is a `Person` or an `Organization`,
+  # not a `Tool`, with a name that is not blank or `NOASSERTION` (SPDX 2.3.1 §6.8
+  # "Creator field").
   - number: 1
     slug: fsct3-sbom-author-missing
     spec_category: sbom-meta-information
@@ -65,7 +78,11 @@ rules:
     warning: An SBOM should have an author name.
     probe:
       name: require_document_attribute
-      params: { attribute: author }
+      params: { attribute: author, agent_types: [Person, Organization] }
+      spdx3:
+        name: require_document_property
+        accept_with_advisory: [imported]
+        params: { properties: ["createdBy@!SoftwareAgent"] }
     json_key: authorNameProvided
 
   - number: 2
