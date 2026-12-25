@@ -730,3 +730,19 @@ def test_unchecked_rule_does_not_blame_the_system(tmp_path: Path) -> None:
     assert checker.components_evaluated and not checker.has_components("system")
     texts = [m.validation_message for m in checker.conformance_messages]
     assert not any("the system" in text for text in texts)
+
+
+@pytest.mark.parametrize(
+    ("provision", "listed"), [("recommendation", 1), ("permission", 0)]
+)
+def test_unchecked_requirement_does_not_raise_another_rule(
+    tmp_path: Path, provision: str, listed: int
+) -> None:
+    """What only a weaker rule checks is not required information."""
+    rule = "  - {number: %d, slug: demo-%s, spec_category: c, %s, probe: {%s}}}\n"
+    rules = ANY_OF[: ANY_OF.index("  - {")]
+    rules += rule % (1, "a", "not_checked_on: [spdx2]", SUPPLIER)
+    rules += rule % (2, "b", f"provision: {provision}", SUPPLIER)
+    checker = _no_supplier(tmp_path, rules)
+    assert not checker.all_components_without_info
+    assert len(checker.components_without_advisory_info) == listed

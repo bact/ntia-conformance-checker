@@ -236,11 +236,12 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
 
 - A check looks for a property or a relationship. It does not judge the advice of
   the source on values, such as full names, approved hash algorithms or valid
-  timestamps. Of the value it asks only that it can be what it should be (`MDL-002`,
-  `MDL-007`, `MDL-008`, `DP-004`, `DP-005`): a hash has a hexadecimal or base64 value
-  and a cryptographic algorithm (not `adler32`, `crystalsDilithium`, `crystalsKyber`
-  or `falcon`), a package URL has `pkg:`, a type and a name, and `NOASSERTION` and
-  `NONE` identify nothing.
+  timestamps. Of the value it asks only that it can be what it should be: a hash
+  has a hexadecimal or base64 value and a cryptographic algorithm (not `adler32`,
+  `crystalsDilithium`, `crystalsKyber` or `falcon`; `MDL-007`, `MDL-008`, `DP-005`), a
+  package URL has `pkg:`, a type and a name (`MDL-002`, `DP-004`), and `NOASSERTION`
+  and `NONE` identify or locate nothing (also in every rule that reads an
+  `externalRef`).
 - `MD-004` and `MD-009` pass on every valid SPDX 3 document: `specVersion` and
   `created` are mandatory (SPDX 3.0.1 Core/Classes/CreationInfo).
 - `ai_typeOfModel` passes both `MDL-009.1` and `MDL-011.1`.
