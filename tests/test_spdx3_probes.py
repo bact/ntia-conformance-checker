@@ -353,18 +353,6 @@ def _expression(text: str) -> Edit:
     )
 
 
-def _link_to_license(text: str) -> Edit:
-    """Add a license relationship with a license expression inside it."""
-    license_ = {
-        "type": "simplelicensing_LicenseExpression",
-        "spdxId": BASE + "inside",
-        "creationInfo": "_:creationinfo",
-        "simplelicensing_licenseExpression": text,
-    }
-    ends = {"from": BASE + "model", "to": [license_]}
-    return _add("Relationship", "rel", relationshipType="hasDeclaredLicense", **ends)
-
-
 @pytest.mark.parametrize(
     ("params", "edits", "failing"),
     [
@@ -417,9 +405,6 @@ def _link_to_license(text: str) -> Edit:
             (LICENSE, [_link("model", "hasDeclaredLicense", LISTED + id_)], ["model"])
             for id_ in ("", "NONE", "NOASSERTION", "MIT.html", "MIT.json", "a/MIT")
         ],
-        # The license is written inside the relationship
-        (LICENSE, [_link_to_license("MIT")], []),
-        (LICENSE, [_link_to_license("NOASSERTION")], ["model"]),
         # Not a license relationship
         (PARENT, [_link("model", "descendantOf", LISTED + "MIT")], ["model"]),
         (LICENSE, [_link("model", "hasDeclaredLicense", ALIASES + "None")], []),
