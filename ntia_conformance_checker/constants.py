@@ -213,6 +213,7 @@ SUPPORTED_COMPLIANCE_STANDARDS_DESC = {
     # https://www.cisa.gov/resources-tools/resources/2025-minimum-elements-software-bill-materials-sbom
     "bsi": "BSI TR-03183-2 v2.1.0 Cyber Resilience Requirements for Manufacturers and Products",
     "fsct3": "2024 CISA Framing Software Component Transparency (minimum expectation)",
+    "g7ai": "2026 G7 SBOM for AI Minimum Elements (partial; SPDX 3 only)",
     "ntia": "2021 NTIA SBOM Minimum Elements",
 }
 DEFAULT_COMPLIANCE_STANDARD = "ntia"

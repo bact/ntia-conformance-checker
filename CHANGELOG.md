@@ -74,21 +74,39 @@ and this project adheres to [Semantic Versioning][semver].
   JSON `ruleResults` give the `parent` of a sub-rule and the `aggregation` of
   its rule, tables mark the sub-rules of a roll-up with `-` (their row
   indexes are in `sub_rule_rows`), and SARIF relates the rules
+- Partial support for the G7 SBOM for AI: Minimum Elements (2026), for SPDX 3
+  only: `--comply g7ai`. Of its 83 rules (50 elements and 33 parts of them, from
+  the BOM vocabulary 0.9.0-rc1), 54 are checked: 37 elements and 17 parts,
+  as the presence of the SPDX 3.0.1 property or relationship that states them,
+  for the SBOM, the system, and each AI model and dataset; the security policy
+  and the vulnerability reference can be those of the system or of the models.
+  Values are not judged. An author or producer that is only an imported agent
+  passes, with an advisory message; a `SoftwareAgent` is not an author. Not
+  checked: SBOM version, data format name, author signature and tool version;
+  system data flow, data usage and input/output properties; model input-output
+  properties; dataset statistical properties; security controls and compliance;
+  key performance indicators; nor the general SBOM minimum elements. The source says that its elements "are not mandatory", so
+  "conformant" means that every checked element marked as a requirement was
+  found, not legal or regulatory conformance; reports say so and list what is
+  not checked. An SBOM without a system, a model or a dataset is not
+  conformant, but one whose only root packages are datasets needs no system. See
+  `rules/g7ai.md`
 - Rule files: `spec.advisory`, a text on what a result means that reports state
   with the rules that are not checked, and `spec.required_kinds`, the kinds of
   component that an SBOM must have
 - Rule files: `spec.kinds.system` (`root: true`), the SPDX 3 `types` of the
   root packages that are the system, and the `not_types` among their
   subclasses that are not; a
-  `target` of `require_relationship` takes `not_types` too. If the only root
-  packages are of `not_types`, the rules about the system are `not-checked` and do
-  not count for the verdict. Without the key, every root
+  `target` of `require_relationship` takes `not_types` too. `g7ai` leaves out
+  `dataset_DatasetPackage`: a root that is a dataset is not the AI system, and
+  if the only root packages are datasets, the rules about the system are
+  `not-checked` and do not count for the verdict. Without the key, every root
   package is the system. An SBOM without any root of the `types` does
   not state its system, and these rules are `missing`. In both cases every report
   has one advisory that says so, unless no component is reachable from the root,
   which the reports state instead
-- When a root of an SPDX 3 SBOM is an AI model, the rules about the system are
-  evaluated on it. Reports now say so in an advisory that names the
+- When a root of an SPDX 3 SBOM is an AI model, the rules about the system
+  (`g7ai`) are evaluated on it. Reports now say so in an advisory that names the
   root and the elements of these rules, as the reading of the tool; JSON and the
   SARIF run properties list such models in `systemJudgedByModel`
 

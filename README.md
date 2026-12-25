@@ -30,6 +30,7 @@ Currently, the supported specifications are:
 - [2021 NTIA SBOM Minimum Elements][ntia]
 - [2024 CISA Framing Software Component Transparency (FSCT3) (minimum expected)][fsct3]
 - [2025 BSI TR-03183-2 v2.1.0 content requirements][bsi]
+- [2026 G7 SBOM for AI Minimum Elements][g7ai] (partial; SPDX 3 only)
 
 The minimum elements include:
 
@@ -175,6 +176,41 @@ BSI TR-03183-2 introduces stricter requirements for component files and relation
 - Strict concluded licensing targets
 - Explicit dependency completeness definitions
 
+G7 SBOM for AI minimum elements describe an AI system, its models and its
+datasets, in addition to the general SBOM minimum elements, which this check
+does not cover. The support is partial, and for SPDX 3 only:
+
+- The source says of its elements: "These minimum elements are not mandatory;
+  do not create requirements, standards, or legislation" (Executive summary),
+  and "it is suggested that an SBOM for AI includes these minimum elements"
+  (§1).
+- The verdict is therefore the reading of this tool. "Conformant" means that
+  every checked minimum element that the rule file marks as a requirement was
+  found. It is not legal or regulatory conformance. Which elements are a
+  requirement follows the [BOM vocabulary][bom-g7ai].
+- Checked: 37 of the 50 elements, and 17 of their 33 parts, as the presence of
+  the SPDX 3.0.1 property or relationship that states the element. The values
+  are not judged.
+- An SBOM author or a producer must be an agent as for `ntia` above: one that the
+  SBOM defines, with a name, or one that it imports, with an advisory message. For
+  the author, a `SoftwareAgent` does not count.
+- Not checked, as SPDX 3.0.1 has no property for them or no check reads it: SBOM
+  version, data format name, author signature and tool version; system data
+  flow, data usage and input/output properties; model input-output properties;
+  dataset statistical properties; security controls and security compliance;
+  security metrics and operational performance KPIs. Every report lists them.
+- An SBOM without a system, a model or a dataset is not conformant; one whose
+  only root packages are datasets needs no system.
+
+The system is each root package of the SBOM, except a dataset package. A root
+that is an AI model is also checked as the system, which the report says in an
+advisory. If the only root packages are datasets, the rules about the system are
+not checked, which an advisory says too. This is the reading of this tool: the
+source does not say which SPDX class an AI system is, nor how an SBOM of a model
+or a dataset alone is judged.
+
+See [what is checked for each element](ntia_conformance_checker/rules/g7ai.md).
+
 Mappings:
 
 - The mapping of the NTIA elements required data fields to the SPDX 2.3
@@ -233,7 +269,7 @@ options:
   -h, --help            show this help message and exit
   -s, --sbom-spec {spdx2,spdx3}
                         SBOM specification of the input file; see below for details [default: spdx2]
-  -c, --comply {bsi,fsct3,fsct3-min,ntia}
+  -c, --comply {bsi,fsct3,fsct3-min,g7ai,ntia}
                         Compliance standards to check against; see below for details [default: ntia]
   -m, --mature LEVEL    Maturity level of the compliance standard to check up to, as a number or an id; 0 is the
                         baseline [default: 0]
@@ -255,6 +291,7 @@ choices:
   Compliance standards (for --comply):
     bsi         BSI TR-03183-2 v2.1.0 content requirements
     fsct3       2024 CISA Framing Software Component Transparency (minimum expected)
+    g7ai        2026 G7 SBOM for AI Minimum Elements (partial; SPDX 3 only)
     ntia        2021 NTIA SBOM Minimum Elements
     fsct3-min   Deprecated; use fsct3
 
@@ -310,8 +347,8 @@ sbomcheck sbom.json --output sarif --output-file report.sarif
 ```
 
 - The verdict is `conformant` in `runs[0].properties`.
-- `ntia` and `fsct3` list their rules and the result of each one: `fail` for
-  each component that misses an element, `pass`, or `notApplicable`.
+- `ntia`, `fsct3` and `g7ai` list their rules and the result of each one: `fail`
+  for each component that misses an element, `pass`, or `notApplicable`.
 - `bsi` lists no requirement; use another format to see why an SBOM fails.
 - Every standard reports validation messages, links to missing elements, and
   components that are not connected to the SBOM root.
@@ -350,8 +387,8 @@ sbomcheck sbom.json --comply fsct3 --mature recommended
 (`minimum`, the default), `1` (`recommended`) and `2` (`aspirational`). An SBOM
 conforms at a level if it meets every checked requirement up to that level. All FSCT3
 checks are currently at level 0, so the higher levels give the same result.
-`bsi` and `ntia` have only level 0. The report states the level when it is not
-the default.
+`bsi`, `g7ai` and `ntia` have only level 0. The report states the level when it
+is not the default.
 
 Use `-h` for help:
 
@@ -467,6 +504,8 @@ Check out the [frequently asked questions](./FAQ.md) document.
 [ntia-spdx23]: https://spdx.github.io/spdx-spec/v2.3/how-to-use/#k22-mapping-ntia-minimum-elements-to-spdx-fields
 [fsct3]: https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
 [bsi]: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
+[bom-g7ai]: https://w3id.org/bom/req/g7ai2026/
+[g7ai]: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/KI/SBOM-for-AI_minimum-elements.pdf
 [sarif]: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html
 [sbom-reqs]: https://drive.google.com/file/d/14HZGYD7pSSWEmtaHZzWrzPhxCXaCnloJ/view
 [pypi]: https://pypi.org/project/ntia-conformance-checker/

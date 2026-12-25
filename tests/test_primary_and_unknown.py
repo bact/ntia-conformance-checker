@@ -277,6 +277,22 @@ def test_what_counts_on_spdx2(  # pylint: disable=too-many-arguments,too-many-po
     assert messages == [f"{expected}components: app."][: bool(advisory)]
 
 
+def test_other_standards_read_the_shared_results_as_they_are(tmp_path: Path) -> None:
+    """What ``ntia`` and ``fsct3`` do not count does not change the reports of
+    ``bsi``, nor those of ``g7ai``, which does not cover SPDX 2."""
+    sbom = _spdx2("app", "MIT")
+    sbom["creationInfo"]["creators"] = ["Tool: T"]
+    sbom["packages"][0]["supplier"] = "Organization: NOASSERTION"
+    path = tmp_path / "sbom.spdx.json"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    for standard, counts in (("bsi", True), ("g7ai", True), ("ntia", False)):
+        checker = SbomChecker(str(path), compliance=standard, sbom_spec="spdx2")
+        report = checker.output_json()
+        assert checker.check_author()
+        assert report["authorNameProvided"] is counts
+        assert report["componentSuppliers"]["allProvided"] is counts
+
+
 def test_supplier_named_no_assertion_of_each_component(tmp_path: Path) -> None:
     """Only reachable components are listed, and an ID that two packages have
     does not hide the first of them."""

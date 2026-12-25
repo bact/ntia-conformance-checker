@@ -124,7 +124,7 @@ def test_document_has_unevaluated(element_id: str) -> None:
         _checker(SPDX2).document_has(element_id)
 
 
-@pytest.mark.parametrize("spec_id", registry.spec_ids())
+@pytest.mark.parametrize("spec_id", CHECKERS)
 @pytest.mark.parametrize("path", CASES)
 def test_active_rule_probes_run(spec_id: str, path: str) -> None:
     """Every active rule of a spec can be evaluated, and its probe reports

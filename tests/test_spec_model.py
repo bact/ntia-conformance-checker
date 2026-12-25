@@ -703,7 +703,8 @@ def test_shipped_rules_have_filename_and_prose(spec_id: str) -> None:
     spec = get_spec(spec_id)
     assert (_RULES_DIR / f"{spec_id}.yaml").is_file()  # filename == spec id
     for rule in spec.rules:
-        assert rule.element_id and rule.competency_question and rule.warning, rule.slug
+        assert rule.competency_question and rule.warning, rule.slug
+        assert rule.element_id or spec_id == "g7ai", rule.slug
 
 
 # Rule ids, their elements and status are public contract: changing one is
@@ -716,33 +717,46 @@ _CATALOGUE = {
     " COMP-001 name, COMP-002 version, COMP-003 supplier, COMP-004 unique_identifier,"
     " COMP-005 cryptographic_hash!, COMP-006 dependency_relationship,"
     " COMP-007 concluded_license, COMP-008 copyright_notice",
-}  # "!" = catalogue-only
+    "g7ai": "MD-001, MD-002!, MD-003!, MD-004 spec_version, MD-005!, MD-006, MD-007!,"
+    " MD-008 sbom_type, MD-009 timestamp, MD-010, SLP-001, SLP-002, SLP-003, SLP-004,"
+    " SLP-005, SLP-006!, SLP-007!, SLP-008!, SLP-008.1!, SLP-008.2!, SLP-008.3!,"
+    " SLP-009, MDL-001, MDL-002, MDL-003, MDL-004, MDL-005, MDL-006, MDL-006.1!,"
+    " MDL-006.2, MDL-006.3, MDL-006.4, MDL-006.5, MDL-007, MDL-008, MDL-009, MDL-009.1,"
+    " MDL-009.2!, MDL-009.3!, MDL-009.4, MDL-010!, MDL-010.1!, MDL-010.2!, MDL-010.3!,"
+    " MDL-010.4!, MDL-011, MDL-011.1, MDL-011.2!, MDL-012, MDL-012.1!, MDL-013, DP-001,"
+    " DP-002, DP-002.1, DP-002.2, DP-002.3, DP-003, DP-003.1!, DP-003.2, DP-003.3,"
+    " DP-004, DP-005, DP-006, DP-006.1, DP-006.2, DP-006.3, DP-006.4!, DP-006.5,"
+    " DP-007!, DP-008, DP-008.1, DP-008.2!, DP-008.3!, DP-009, DP-010, INF-001,"
+    " INF-002, SP-001!, SP-002!, SP-003, SP-004, KPI-001!, KPI-002!",
+}  # "!" = catalogue-only; most g7ai elements have no element id
 
 
 @pytest.mark.parametrize("spec_id", spec_ids())
 def test_shipped_catalogue_is_pinned(spec_id: str) -> None:
     spec = get_spec(spec_id)
     got = [
-        f"{spec.rule_id(r).split('-', 2)[2]} {r.element_id}"
-        f"{'!' if r.status == 'catalogue-only' else ''}"
+        f"{spec.rule_id(r).split('-', 2)[2]} {r.element_id}".strip()
+        + ("!" if r.status == "catalogue-only" else "")
         for r in spec.rules
     ]
     assert got == [x.strip() for x in _CATALOGUE[spec_id].split(",")]
 
 
-@pytest.mark.parametrize("spec_id", ["ntia", "fsct3"])
+@pytest.mark.parametrize("spec_id", spec_ids())
 def test_rules_match_the_ontology_snapshot(spec_id: str) -> None:
     # The level comes from the provision. A `ConditionalRequirement` of the
     # vocabulary (level `warning`) is a `recommendation` in the rule files.
     spec = get_spec(spec_id)
+    parents = [(r, spec.parent_rule(r)) for r in spec.rules]
     rules = {
         spec.rule_id(r): {
             "id": spec.rule_id(r),
             "slug": r.slug,
             "level": spec.severity(r),
-            "parent": None,  # Rule files have no sub-rules
+            "parent": spec.rule_id(parent) if parent else None,
+            "aggregation": r.aggregation or None,
         }
-        for r in spec.rules
+        for r, parent in parents
         if r.status != "tbd"
     }
     known = json.loads(_ONTOLOGY.read_text(encoding="utf-8"))[spec_id]

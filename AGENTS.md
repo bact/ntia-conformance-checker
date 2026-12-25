@@ -141,6 +141,11 @@ Minimum elements (normative; the id is the `--comply` value):
   §2 requirements language; required fields §5.2.1 (SBOM) and §5.2.2
   (component); additional §5.2.3–§5.2.4; optional §5.2.5; licence
   expressions §6.1; format mapping §8.2.
+- `g7ai`: [G7 SBOM for AI: Minimum Elements][G7 SBOM for AI] (2026),
+  `refs/2026-g7-sbom-for-ai-minimum-elements.pdf`; partly implemented, see
+  `ntia_conformance_checker/rules/g7ai.md`. Cite the cluster (§2.1 Metadata to
+  §2.7 Key Performance Indicators) and element; these add to, not replace, the
+  general minimum elements.
 - Not yet implemented:
   - [CISA 2026 Minimum Elements][CISA 2026] (v2.1, July 29, 2026;
     [PDF][CISA 2026 PDF]), `refs/2026-sbom-minimum-elements.pdf`; replaces
@@ -148,10 +153,6 @@ Minimum elements (normative; the id is the `--comply` value):
     "Data Fields > Component Data" or "Practices and Processes" plus the
     element, or Appendix A Table 1. SPDX mapping:
     [SPDX 2.3.1 Annex L.2.2].
-  - [G7 SBOM for AI: Minimum Elements][G7 SBOM for AI] (2026),
-    `refs/2026-g7-sbom-for-ai-minimum-elements.pdf`. Cite the cluster (§2.1
-    Metadata to §2.7 Key Performance Indicators) and element; these add to,
-    not replace, the general minimum elements.
   - [CERT-In SBOM, QBOM & CBOM, AIBOM and HBOM guidelines v2.0][CERT-In]
     (09.07.2025), `refs/2025-certin-sbom-guidelines.pdf`. Minimum elements:
     §4 Table 5 (SBOM), §8.3 Tables 8–9 (QBOM, CBOM), §9.3 Table 10 (AIBOM),

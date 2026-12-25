@@ -9,5 +9,6 @@
 | [missing_supplier_name.json](./missing_supplier_name.json) | Missing `suppliedBy` property in the `/Dataset/DatasetPackage`. | no_elements_missing.json with `suppliedBy` removed. |
 | [missing_version.json](./missing_version.json) | Missing `packageVersion` in the `/Dataset/DatasetPackage`. | no_elements_missing.json with `packageVersion` removed. |
 | [missing_unique_identifiers.json](./missing_unique_identifiers.json) | Missing `spdxId` property in the "data.csv" `/Software/File`. | no_elements_missing.json with `spdxId` removed. |
+| [g7ai/conformant.json](./g7ai/conformant.json) | Has every element that `g7ai` checks, each with one piece of evidence: an AI system that contains a model and its training dataset. `tests/test_g7ai.py` derives the failing cases from it. Valid SPDX 3.0.1 (`spdx3-validate`). | Purpose-built fixture. |
 | [two_sboms.json](./two_sboms.json) | The `SpdxDocument` has two `/Software/Sbom` in `rootElement`, both with an SBOM type. The second SBOM's package has no supplier and no version. | no_elements_missing.json with a second `/Software/Sbom` and `/Software/Package` added. |
 | [two_sboms_second_without_type.json](./two_sboms_second_without_type.json) | As two_sboms.json, but the second `/Software/Sbom` has no `software_sbomType`. | two_sboms.json with `software_sbomType` removed from the second SBOM. |

@@ -13,6 +13,7 @@ from ntia_conformance_checker.bsi_checker import BSIChecker
 from .base_checker import BaseChecker
 from .constants import SUPPORTED_SBOM_SPECS, resolve_compliance_standard
 from .registry import resolve_maturity
+from .rule_based_checker import RuleBasedChecker
 
 
 @final
@@ -26,7 +27,7 @@ class SbomChecker(BaseChecker):
     a subclass of BaseChecker based on the given "compliance" argument
     during instantiation.
 
-    Currently there are two compliance standards available:
+    Currently these compliance standards are available:
 
     - **"ntia" (default)**, returns an instance of NTIAChecker
       - NTIAChecker has the same behavior as the original SbomChecker
@@ -34,6 +35,8 @@ class SbomChecker(BaseChecker):
       - FSCT3Checker is a checker for FSCT 3rd Edition Baseline Attributes
       - "fsct3-min" is a deprecated alias of "fsct3"
     - **"bsi"**, returns an instance of BSIChecker
+    - **"g7ai"**, returns an instance of RuleBasedChecker for the
+      G7 SBOM for AI Minimum Elements (partial; SPDX 3 only)
 
     If "compliance" is not recognized, SbomChecker raises a ValueError.
     """
@@ -94,6 +97,15 @@ class SbomChecker(BaseChecker):
         if standard == "bsi":
             resolve_maturity(compliance, maturity)
             return BSIChecker(file, validate, sbom_spec=sbom_spec)
+
+        if standard == "g7ai":
+            return RuleBasedChecker(
+                file,
+                validate,
+                compliance=standard,
+                sbom_spec=sbom_spec,
+                maturity=maturity,
+            )
 
         raise ValueError(f"Unknown compliance standard: {compliance}")
 

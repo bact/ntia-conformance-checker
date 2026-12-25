@@ -109,7 +109,7 @@ class BaseChecker(ABC):
         ),
     }
 
-    compliance_standard: str = ""  # bsi, fsct3, ntia
+    compliance_standard: str = ""  # bsi, fsct3, g7ai, ntia
     sbom_spec: str = ""  # spdx2, spdx3
 
     # These are detectable by spdx-tools, so not needed for now.
