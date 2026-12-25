@@ -288,8 +288,8 @@ rules:
 
   # Table 5 "Source code URI"; Table 11: an artifact of purpose `source` that
   # `generates` the component has an `externalRef` of type `sourceArtifact`. `vcs`
-  # counts too, as Table 5 names the repository. Asked of every component, also a
-  # logical one, as §3.2.2 does not leave it out.
+  # counts too, as Table 5 names the repository. Asked of every component, as in
+  # `BSIChecker`, also of a logical one, although §3.2.2 does not list it.
   - number: 11
     slug: bsi-component-source-uri-missing
     spec_category: component-data-field
@@ -390,7 +390,8 @@ rules:
         relationship_has: [comment=hasEffectiveLicense]
 
   # Table 6 "Hash value of the source code of the component"; Table 12: a `sha512`
-  # `Hash` in `verifiedUsing` of the artifact of purpose `source`.
+  # `Hash` in `verifiedUsing` of the artifact of purpose `source`. Also asked of a
+  # logical component, as COMP-011.
   - number: 16
     slug: bsi-component-source-hash
     spec_category: component-data-field
