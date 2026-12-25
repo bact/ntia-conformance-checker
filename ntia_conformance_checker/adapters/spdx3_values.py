@@ -148,9 +148,9 @@ def _as_list(value: Any) -> list[Any]:
     Returns:
         list[Any]: The values; empty if there is none.
     """
-    if isinstance(value, (str, spdx3.SHACLObject)):
-        return [value]
-    return list(value or [])
+    if isinstance(value, (list, spdx3.ListProxy)):
+        return list(value)
+    return [] if value is None else [value]
 
 
 def _is_no_assertion(value: object) -> bool:
