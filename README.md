@@ -30,6 +30,7 @@ Currently, the supported specifications are:
 - [2021 NTIA SBOM Minimum Elements][ntia]
 - [2024 CISA Framing Software Component Transparency (FSCT3) (minimum expected)][fsct3]
 - [2025 BSI TR-03183-2 v2.1.0 content requirements][bsi]
+- [2026 CISA SBOM Minimum Elements][cisa2026]
 
 The minimum elements include:
 
@@ -114,6 +115,8 @@ on SPDX 2:
   Core/Vocabularies/RelationshipType). For `ntia` only, `originatedBy` counts as
   `suppliedBy` does: "Supplier refers to the originator or manufacturer of the
   software component" (NTIA 2021 IV. Minimum Elements > Data Fields).
+- The author and the timestamp are those of the document, or of every `Bom` (such as
+  an `Sbom`) that is a root of it.
 - Author: one `createdBy` must be an agent that the SBOM defines, with a name
   that is not blank or `NOASSERTION`, or one that it imports. A tool
   (`createdUsing`) does not count, nor, for `fsct3`, a `SoftwareAgent` (FSCT 3rd
@@ -168,6 +171,60 @@ expects the direct dependencies of the primary component to be identified.
 An SBOM that lacks only recommended information conforms. For `ntia` and
 `fsct3`, the text and HTML reports show a recommendation that is not met as
 `False (recommended, not required)`.
+
+The CISA 2026 minimum elements (`cisa2026`) update those of NTIA 2021, which stays
+a separate standard (`ntia`). Each of their 17 data fields has a rule:
+
+| Data field | On SPDX 2 | On SPDX 3 |
+| --- | --- | --- |
+| SBOM Author | a `Person` or `Organization` creator | an agent in `createdBy`, not a `SoftwareAgent` |
+| SBOM Author Signature | not checked | not checked |
+| SBOM Data Format Name | SPDX version | not checked |
+| SBOM Data Format Version | SPDX version | `specVersion` |
+| SBOM Generation Context | not checked | `software_sbomType` |
+| SBOM Timestamp | created | `created` |
+| SBOM Tool Name | a `Tool` creator | a tool in `createdUsing` |
+| SBOM Tool Version | `Tool: name-version` | not checked |
+| SBOM Version | not checked | not checked |
+| Component Producer | package originator | an agent in `originatedBy` |
+| Component Dependency Relationship | at least one in the SBOM | at least one in the SBOM |
+| Component Hash Value, Component Hash Algorithm | package checksum | a `Hash` in `verifiedUsing`, of the package or of its distribution artifact |
+| Component Identifiers | an external reference such as purl, CPE, SWID, SWHID or gitoid | `software_packageUrl`, `software_contentIdentifier`, an external identifier, or a coordinate in a package repository |
+| Component License | declared or concluded license | declared or concluded license, or an external reference to a license |
+| Component Name | package name | `name` |
+| Component Version | package version | `software_packageVersion` |
+
+- "Conformant" means that every element that is checked was found. An advisory in
+  every report names the elements that are not checked, as SPDX has no form for
+  them that the checker can read. The Practices and Processes elements are about how
+  an organization works with SBOMs, so they have no rule.
+- On SPDX 3, the author, timestamp, format version and tool are those of the
+  document, or of every `Bom` (such as an `Sbom`) that is a root of it.
+- The document uses "should" for all of its elements. That each data field is
+  required follows the BOM vocabulary, <https://w3id.org/bom/req/cisa2026/>.
+- The producer is who created the component. A supplier does not stand in for it.
+  SPDX 2.3.1 §7.6 "Package originator field" describes the originator for a package
+  that came from another party than its supplier. State it also if both are the
+  same: SPDX 2.3.1 Annex L.2.2 maps the producer to it only.
+- The tool version on SPDX 2 is what follows a hyphen in the name of the tool, in the
+  form of SPDX 2.3.1 §6.8 "Creator field", if it is like `1.0` or `v1.0`, or, at the
+  end, a whole number or a commit hash: `Tool: example-1.0`, not `Tool: example 1.0` or
+  `Tool: example@1.0`.
+- A hash needs a value in hexadecimal or base64 and a cryptographic algorithm, which
+  ADLER32 is not. A package URL needs `pkg:`, a type and a name. `NOASSERTION` and
+  `NONE` are no identifier; another text, such as `unknown` as a CPE, is not
+  interpreted.
+- An element stated as "no assertion" passes with an advisory message where SPDX has
+  a form for it: a license, a dependency, and, on SPDX 2, a producer.
+- CISA 2026 also asks authors to state that a version, a hash or a producer is
+  unknown, but SPDX has no form for that (except for a producer on SPDX 2). If the
+  field is left out for that reason, the element is reported as missing: a gap
+  between CISA 2026 and SPDX, not a result that CISA 2026 asks for. A text in the
+  version field, `unknown` and `NOASSERTION` included, is not interpreted, so it
+  passes.
+- The JSON report has no `isNtiaConformant`, `componentIdentifiers` (which is about
+  SPDX identifiers), `componentSuppliers` or `componentCopyrightTexts`. See
+  `ruleResults`.
 
 BSI TR-03183-2 introduces stricter requirements for component files and relationships, including:
 - SHA-512 Hashes for deployable components
@@ -233,7 +290,7 @@ options:
   -h, --help            show this help message and exit
   -s, --sbom-spec {spdx2,spdx3}
                         SBOM specification of the input file; see below for details [default: spdx2]
-  -c, --comply {bsi,fsct3,fsct3-min,ntia}
+  -c, --comply {bsi,cisa2026,fsct3,fsct3-min,ntia}
                         Compliance standards to check against; see below for details [default: ntia]
   -m, --mature LEVEL    Maturity level of the compliance standard to check up to, as a number or an id; 0 is the
                         baseline [default: 0]
@@ -254,6 +311,7 @@ choices:
 
   Compliance standards (for --comply):
     bsi         BSI TR-03183-2 v2.1.0 content requirements
+    cisa2026    2026 CISA SBOM Minimum Elements
     fsct3       2024 CISA Framing Software Component Transparency (minimum expected)
     ntia        2021 NTIA SBOM Minimum Elements
     fsct3-min   Deprecated; use fsct3
@@ -287,13 +345,13 @@ sbomcheck sbom.spdx --output json
 With `--output-file`, the JSON is
 [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical.
 
-For `ntia` and `fsct3`, `ruleResults` in the JSON lists every rule of the
-standard with its outcome: `present`, `missing` (with what is missing),
+For `ntia`, `fsct3` and `cisa2026`, `ruleResults` in the JSON lists every rule of
+the standard with its outcome: `present`, `missing` (with what is missing),
 `not-applicable` (the standard does not cover the SBOM's specification),
 `out-of-scope` (the rule is above the maturity level) or `not-checked` (the
-tool has no check for the rule yet). A rule without a check is `not-checked`
-on any SBOM. A checked rule is `missing` if the SBOM cannot be parsed or has
-no component to check.
+tool has no check for the rule, on any SBOM or on the SBOM's specification). A
+checked rule is `missing` if the SBOM cannot be parsed or has no component to
+check.
 
 If a rule has sub-rules, its entry has `aggregation`, and the entry of each
 sub-rule has the id of the rule in `parent`:
@@ -310,8 +368,8 @@ sbomcheck sbom.json --output sarif --output-file report.sarif
 ```
 
 - The verdict is `conformant` in `runs[0].properties`.
-- `ntia` and `fsct3` list their rules and the result of each one: `fail` for
-  each component that misses an element, `pass`, or `notApplicable`.
+- `ntia`, `fsct3` and `cisa2026` list their rules and the result of each one:
+  `fail` for each component that misses an element, `pass`, or `notApplicable`.
 - `bsi` lists no requirement; use another format to see why an SBOM fails.
 - Every standard reports validation messages, links to missing elements, and
   components that are not connected to the SBOM root.
@@ -350,7 +408,7 @@ sbomcheck sbom.json --comply fsct3 --mature recommended
 (`minimum`, the default), `1` (`recommended`) and `2` (`aspirational`). An SBOM
 conforms at a level if it meets every checked requirement up to that level. All FSCT3
 checks are currently at level 0, so the higher levels give the same result.
-`bsi` and `ntia` have only level 0. The report states the level when it is not
+`bsi`, `cisa2026` and `ntia` have only level 0. The report states the level when it is not
 the default.
 
 Use `-h` for help:
@@ -465,6 +523,7 @@ Check out the [frequently asked questions](./FAQ.md) document.
 [bsi]: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
 [ntia]: https://www.ntia.gov/report/2021/minimum-elements-software-bill-materials-sbom
 [ntia-spdx23]: https://spdx.github.io/spdx-spec/v2.3/how-to-use/#k22-mapping-ntia-minimum-elements-to-spdx-fields
+[cisa2026]: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
 [fsct3]: https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
 [bsi]: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
 [sarif]: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html

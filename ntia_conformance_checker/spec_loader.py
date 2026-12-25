@@ -158,7 +158,7 @@ def load_spec(path: str | Path) -> Spec:
 
     taxonomies = _build_taxonomies(spec_block.pop("taxonomies", None), yaml_path)
     spec_block["sbom_specs"] = _build_sbom_specs(
-        spec_block.get("sbom_specs", []), yaml_path
+        spec_block.get("sbom_specs", []), "spec sbom_specs", yaml_path
     )
     spec_block["required_kinds"] = _build_required_kinds(
         spec_block.get("required_kinds", []), yaml_path
@@ -455,6 +455,9 @@ def _build_rule(
                 f"got {uris!r}"
             )
         data["element_concept_uris"] = tuple(uris)
+    data["not_checked_on"] = _build_sbom_specs(
+        data.get("not_checked_on", []), "rule not_checked_on", path
+    )
     return SpecRule(**data, probe=_build_rule_probe(probe_raw, data, path))
 
 
@@ -546,27 +549,13 @@ def _check_probe_attribute(probe: ProbeRef, element_id: str, where: str) -> None
         )
 
 
-def _reject_blank_advisory(advisory: str, path: Path) -> None:
+def _build_sbom_specs(raw: Any, what: str, path: Path) -> tuple[str, ...]:
     """
-    Check that the spec's ``advisory`` is not only white space.
+    Validate a list of SBOM specifications.
 
     Args:
-        advisory: The YAML value; an empty one means that there is no advisory.
-        path: The YAML file, for error messages.
-
-    Raises:
-        SpecLoadError: If ``advisory`` is blank but not empty.
-    """
-    if advisory and not advisory.strip():
-        raise SpecLoadError(f"{path}: spec advisory is blank; got {advisory!r}")
-
-
-def _build_sbom_specs(raw: Any, path: Path) -> tuple[str, ...]:
-    """
-    Validate the spec's ``sbom_specs`` list.
-
-    Args:
-        raw: The YAML value; an empty list means any SBOM specification.
+        raw: The YAML value.
+        what: What the list is, for error messages.
         path: The YAML file, for error messages.
 
     Returns:
@@ -579,11 +568,11 @@ def _build_sbom_specs(raw: Any, path: Path) -> tuple[str, ...]:
         isinstance(v, str) and v in SUPPORTED_SBOM_SPECS for v in raw
     ):
         raise SpecLoadError(
-            f"{path}: spec sbom_specs must be a list drawn from "
+            f"{path}: {what} must be a list drawn from "
             f"{sorted(SUPPORTED_SBOM_SPECS)!r}; got {raw!r}"
         )
     if len(set(raw)) != len(raw):
-        raise SpecLoadError(f"{path}: spec sbom_specs has duplicates: {raw!r}")
+        raise SpecLoadError(f"{path}: {what} has duplicates: {raw!r}")
     return tuple(raw)
 
 
@@ -715,6 +704,21 @@ def _validate_required_kinds(spec: Spec, path: Path) -> None:
             f"{path}: spec required_kinds has kinds that no active rule is "
             f"about: {unused!r}"
         )
+
+
+def _reject_blank_advisory(advisory: str, path: Path) -> None:
+    """
+    Check that the spec's ``advisory`` is not only white space.
+
+    Args:
+        advisory: The YAML value; an empty one means that there is no advisory.
+        path: The YAML file, for error messages.
+
+    Raises:
+        SpecLoadError: If ``advisory`` is blank but not empty.
+    """
+    if advisory and not advisory.strip():
+        raise SpecLoadError(f"{path}: spec advisory is blank; got {advisory!r}")
 
 
 def _build_taxonomies(raw: Any, path: Path) -> SpecTaxonomies:

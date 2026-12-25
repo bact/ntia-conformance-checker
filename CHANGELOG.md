@@ -74,9 +74,7 @@ and this project adheres to [Semantic Versioning][semver].
   JSON `ruleResults` give the `parent` of a sub-rule and the `aggregation` of
   its rule, tables mark the sub-rules of a roll-up with `-` (their row
   indexes are in `sub_rule_rows`), and SARIF relates the rules
-- Rule files: `spec.advisory`, a text on what a result means that reports state
-  with the rules that are not checked, and `spec.required_kinds`, the kinds of
-  component that an SBOM must have
+- Rule files: `spec.required_kinds`, the kinds of component that an SBOM must have
 - Rule files: `spec.kinds.system` (`root: true`), the SPDX 3 `types` of the
   root packages that are the system, and the `not_types` among their
   subclasses that are not; a
@@ -91,9 +89,35 @@ and this project adheres to [Semantic Versioning][semver].
   evaluated on it. Reports now say so in an advisory that names the
   root and the elements of these rules, as the reading of the tool; JSON and the
   SARIF run properties list such models in `systemJudgedByModel`
+- 2026 CISA SBOM Minimum Elements, for SPDX 2 and SPDX 3: `--comply cisa2026` or
+  `SbomChecker(compliance="cisa2026")`. It has a rule for each of the 17 data
+  fields; README lists what is checked. Not checked, as SPDX has no form for them
+  that the checker can read: SBOM author signature and SBOM version; on SPDX 3,
+  data format name and tool version; on SPDX 2, generation context. Every report
+  names them in an advisory. `ntia` stays a
+  separate standard and does not change ([#NNN])
+- In rule files ([#NNN]):
+  - `not_checked_on`: the SBOM specifications on which a rule is `not-checked`
+  - `advisory`, in `spec`: a text on what a result means, which every report of a
+    parsed SBOM states with the elements that are not checked
+  - the elements `producer`, `software_identifier`, `cryptographic_hash`,
+    `hash_algorithm`, `tool_name` and `tool_version`, read on SPDX 2
+  - `NoneElement`, or a `Tool` with the name `NOASSERTION`, is not a value of
+    `createdUsing`
+  - On SPDX 3, a hash needs a value in hexadecimal or base64 and a cryptographic
+    algorithm, a package URL needs `pkg:`, a type and a name, and `NOASSERTION` and `NONE` identify nothing
+  - The JSON report of a rule file without a checker of its own has no
+    `isNtiaConformant` and no key about components that no rule reads
 
 ### Changed
 
+- An SPDX 3 file can state the author, time, format version and tool of its SBOMs
+  in the document, as before, or in every `Bom` (such as an `Sbom`) that is a root of
+  it. So an SBOM whose document does not name an author that counts, such as one
+  with an undefined author or, for `fsct3` and `cisa2026`, only a `SoftwareAgent`,
+  now has an author if every SBOM in it names one. This can only make an SBOM pass
+  that failed before. It applies to `ntia`, `fsct3` and `cisa2026`; `bsi` does not
+  change ([#NNN])
 - **An SPDX 2 SBOM that names only a tool as its creator no longer passes `ntia`
   or `fsct3`.** Add a creator that is a `Person` or an `Organization`, with a name
   that is not blank or `NOASSERTION`, such as `Creator: Organization: Example`

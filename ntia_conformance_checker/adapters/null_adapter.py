@@ -13,6 +13,7 @@ from ntia_conformance_checker.model import RelationshipPattern
 from .adapter_interface import SbomAdapter
 
 
+# pylint: disable-next=too-many-public-methods
 class NullAdapter(SbomAdapter):
     """Adapter returning defaults, used when parsing fails."""
 
@@ -65,6 +66,14 @@ class NullAdapter(SbomAdapter):
         self, reachable_ids: set[str]
     ) -> list[tuple[str, str]]:
         return []
+
+    def get_components_without(
+        self, element_id: str, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        return []
+
+    def has_document_element(self, element_id: str) -> bool:
+        return False
 
     def get_components_of_kind(
         self, kind: str, reachable_ids: set[str] | None

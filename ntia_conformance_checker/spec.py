@@ -38,7 +38,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
-from .model import COMPONENT_ELEMENT_IDS
+from .model import COMPONENT_ELEMENT_IDS, RULE_ONLY_COMPONENT_ELEMENT_IDS
 from .spdx3_utils import check_spdx3_not_types, get_spdx3_element_types
 
 if TYPE_CHECKING:
@@ -514,6 +514,11 @@ class SpecRule:
     """Whether the rule is emitted in the catalogue / as results.
     See :data:`Status` for semantics."""
 
+    not_checked_on: tuple[str, ...] = ()
+    """The SBOM specifications, e.g. ``("spdx2",)``, that have no form of the
+    element that the checker can read.  An active rule is ``not-checked`` on them
+    and does not affect the verdict; its probe checks it on the others."""
+
     # -- The check --------------------------------------------------------
 
     probe: ProbeRef | None = None
@@ -571,9 +576,12 @@ class SpecRule:
     @property
     def component_kinds(self) -> tuple[str, ...]:
         """The kinds of component that the rule's probe is about; empty if it is
-        about the document, or reads an ``attribute``, whose results are in the
+        about the document, or reads an ``attribute`` whose results are in the
         lists that every checker has. See also :meth:`Spec.component_kinds`."""
-        if self.probe is None or "attribute" in self.probe.params:
+        if self.probe is None:
+            return ()
+        attribute = self.probe.params.get("attribute")
+        if attribute and attribute not in RULE_ONLY_COMPONENT_ELEMENT_IDS:
             return ()
         return self.probe.component_kinds
 

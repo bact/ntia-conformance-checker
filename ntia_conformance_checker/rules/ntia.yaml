@@ -147,6 +147,9 @@ rules:
       params: { attribute: dependency_relationship }
     json_key: dependencyRelationshipsProvided
 
+  # On SPDX 3, the document states the author and the time of the SBOMs that it
+  # holds, or every `Bom` that is a root of it states its own (SPDX 3.0.1
+  # Core/Classes/Bom, Core/Classes/CreationInfo).
   # On SPDX 3 the author must say something: `createdBy` is an agent that the
   # SBOM defines, with a name that is not `NOASSERTION`, or one that it
   # imports, with an advisory. `NoneElement` does not count: the element is "the

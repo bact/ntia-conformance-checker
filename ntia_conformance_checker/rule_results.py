@@ -3,7 +3,7 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""How the result of a rule follows from other results, or from having no system."""
+"""How the results of rules relate to each other, to elements and to report keys."""
 
 from __future__ import annotations
 
@@ -14,10 +14,58 @@ from .model import Finding, Outcome, RuleResult
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from .spec import Aggregation, SpecKind
+    from .spec import Aggregation, Spec, SpecKind, SpecRule
 
 # Outcomes of sub-rules that do not count for a roll-up, strongest first.
 _UNCOUNTED: tuple[Outcome, ...] = ("not-applicable", "out-of-scope", "not-checked")
+
+
+# Keys of the JSON report of every checker, each with the element that it is about.
+JSON_KEY_ELEMENTS = {
+    "componentNames": "name",
+    "componentVersions": "version",
+    "componentIdentifiers": "unique_identifier",
+    "componentSuppliers": "supplier",
+    "componentConcludedLicenses": "concluded_license",
+    "componentCopyrightTexts": "copyright_notice",
+}
+
+
+def element_id_of(rule: SpecRule) -> str:
+    """
+    Get the element that a rule checks.
+
+    Args:
+        rule: The rule.
+
+    Returns:
+        str: The element id that the rule's probe reads, or the rule's own
+            ``element_id`` if the probe does not take an ``attribute``.
+    """
+    attribute = rule.probe.params.get("attribute") if rule.probe else None
+    return str(attribute or rule.element_id)
+
+
+def rule_relations(spec: Spec) -> dict[str, dict[str, str]]:
+    """
+    Get how the rules of a spec relate to their sub-rules, for the JSON report.
+
+    Args:
+        spec: The spec.
+
+    Returns:
+        dict[str, dict[str, str]]: Rule id to the id of its rule in ``parent``,
+            if it is a sub-rule, and its ``aggregation``, if it has one.
+    """
+    relations: dict[str, dict[str, str]] = {}
+    for rule in spec.rules:
+        relation: dict[str, str] = {}
+        if parent := spec.parent_rule(rule):
+            relation["parent"] = spec.rule_id(parent)
+        if rule.aggregation:
+            relation["aggregation"] = rule.aggregation
+        relations[spec.rule_id(rule)] = relation
+    return relations
 
 
 def roll_up_result(

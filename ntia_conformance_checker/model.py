@@ -69,7 +69,8 @@ Outcome = Literal["present", "missing", "not-applicable", "out-of-scope", "not-c
 * ``out-of-scope`` -- the rule is above the evaluated maturity level.
 * ``not-checked`` -- the checker has no check for the rule
   (:attr:`SpecRule.status` is not ``active``), whatever the maturity level
-  and the SBOM's specification; or the rule is about the system, and the
+  and the SBOM's specification, or has none for the SBOM's specification
+  (:attr:`SpecRule.not_checked_on`); or the rule is about the system, and the
   standard says that no root package of the SBOM is one
   (:attr:`SpecKind.not_types`), so there is no system to ask it of.
 
@@ -152,11 +153,21 @@ COMPONENT_ELEMENT_IDS: frozenset[str] = frozenset(
         "concluded_license",
         "declared_license",
         "copyright_notice",
+        "producer",
+        "software_identifier",
         "cryptographic_hash",
+        "hash_algorithm",
         "relationship",
     }
 )
 """Elements checked for presence on each component."""
+
+RULE_ONLY_COMPONENT_ELEMENT_IDS: frozenset[str] = frozenset(
+    {"producer", "software_identifier", "cryptographic_hash", "hash_algorithm"}
+)
+"""Component elements that only rules read, on SPDX 2 (see
+:meth:`.SbomAdapter.get_components_without`): no checker has a list of the
+components without them, and on SPDX 3 a rule reads the properties."""
 
 DOCUMENT_ELEMENT_IDS: frozenset[str] = frozenset(
     {
@@ -166,6 +177,8 @@ DOCUMENT_ELEMENT_IDS: frozenset[str] = frozenset(
         "dependency_relationship",
         "primary_component",
         "sbom_type",
+        "tool_name",
+        "tool_version",
     }
 )
 """Elements checked for presence on the SBOM as a whole."""
@@ -173,6 +186,7 @@ DOCUMENT_ELEMENT_IDS: frozenset[str] = frozenset(
 NO_ASSERTION_ELEMENT_IDS: frozenset[str] = frozenset(
     {
         "supplier",
+        "producer",
         "concluded_license",
         "declared_license",
         "copyright_notice",

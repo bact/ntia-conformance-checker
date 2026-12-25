@@ -26,7 +26,13 @@ from .model import Finding, Outcome, RuleResult
 from .probes import check_params, lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
-from .rule_results import no_system_note, roll_up_result
+from .rule_results import (
+    JSON_KEY_ELEMENTS,
+    element_id_of,
+    no_system_note,
+    roll_up_result,
+    rule_relations,
+)
 from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule, check_kinds
 from .spec_probes import probe_problem
 
@@ -41,21 +47,6 @@ _NOT_EVALUATED = Finding(
 
 # Kinds of component that a system can be as well, as the reports name them.
 _ROOT_KINDS = {"ai_model": "an AI model", "dataset": "a dataset"}
-
-
-def _element_id(rule: SpecRule) -> str:
-    """
-    Get the element that a rule checks.
-
-    Args:
-        rule: The rule.
-
-    Returns:
-        str: The element id that the rule's probe reads, or the rule's own
-            ``element_id`` if the probe does not take an ``attribute``.
-    """
-    attribute = rule.probe.params.get("attribute") if rule.probe else None
-    return str(attribute or rule.element_id)
 
 
 # pylint: disable=too-many-instance-attributes
@@ -77,6 +68,10 @@ class RuleBasedChecker(BaseChecker):
     #: Element ids in the order their rules are reported; rules of other
     #: elements follow, in spec order. Empty: spec order.
     _ELEMENT_ORDER: tuple[str, ...] = ()
+
+    #: Whether the JSON report has every key that other checkers have, also
+    #: those about elements that no rule reads.
+    _HAS_ALL_JSON_KEYS: bool = False
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -224,20 +219,22 @@ class RuleBasedChecker(BaseChecker):
                 the id of its rule in ``parent``, and
                 that rule has its :data:`~.spec.Aggregation` in
                 ``aggregation``: if it is ``any-of`` or ``all-of``, its
-                sub-rules do not count for the verdict themselves.
+                sub-rules do not count for the verdict themselves. Unless
+                ``_HAS_ALL_JSON_KEYS``, it has no ``isNtiaConformant`` and no key
+                about an element that no rule reads, such as
+                ``componentIdentifiers``, which is about SPDX identifiers.
         """
-        relations: dict[str, dict[str, str]] = {}
-        for rule in self._spec.rules:
-            relation: dict[str, str] = {}
-            if parent := self._spec.parent_rule(rule):
-                relation["parent"] = self._spec.rule_id(parent)
-            if rule.aggregation:
-                relation["aggregation"] = rule.aggregation
-            relations[self._spec.rule_id(rule)] = relation
+        relations = rule_relations(self._spec)
         level = {"maturityLevel": self._maturity} if self._maturity else {}
         models = self.system_judged_by_model
+        report = super().output_json()
+        if not self._HAS_ALL_JSON_KEYS:
+            read = {element_id_of(rule) for rule in self._spec.active_rules()}
+            left_out = {k for k, e in JSON_KEY_ELEMENTS.items() if e not in read}
+            for key in {"isNtiaConformant", *left_out}:
+                del report[key]
         return {
-            **super().output_json(),
+            **report,
             **level,
             **({"systemJudgedByModel": models} if models else {}),
             "ruleResults": [
@@ -395,6 +392,7 @@ class RuleBasedChecker(BaseChecker):
             result = self._result_of(rule)
             if (
                 rule.probe is None
+                or self.sbom_spec in rule.not_checked_on
                 or result.outcome not in ("present", "missing", "not-checked")
                 or result.findings in ((_UNPARSED,), (_NOT_EVALUATED,))
             ):
@@ -437,23 +435,27 @@ class RuleBasedChecker(BaseChecker):
         if not covered or not self._no_requirement_checked():
             return
         rules = self._spec.blocking_rules(self._maturity)
+        rules = tuple(r for r in rules if self.sbom_spec not in r.not_checked_on)
         kinds = sorted({k for rule in rules for k in self._spec.component_kinds(rule)})
-        self._conformance_messages.append(
-            ValidationMessage(
-                f"No requirement of {self._spec.id!r} applies to this SBOM: it has "
-                f"no component of the kinds that they are about: {', '.join(kinds)}.",
-                ValidationContext(),
-            )
+        text = (
+            f"No requirement of {self._spec.id!r} applies to this SBOM: it has "
+            f"no component of the kinds that they are about: {', '.join(kinds)}."
         )
+        if not rules:
+            text = (
+                f"No requirement of {self._spec.id!r} can be checked on "
+                f"{self.sbom_spec} SBOMs."
+            )
+        self._conformance_messages.append(ValidationMessage(text, ValidationContext()))
 
     def _report_advisory(self) -> None:
         """
         State what a result of the spec means, and what was not checked.
 
-        Only for a spec with an :attr:`~.spec.Spec.advisory`. The rules that
-        are ``not-checked`` are named by their element.
+        Only for a parsed SBOM, and a spec with an :attr:`~.spec.Spec.advisory`.
+        The rules that are ``not-checked`` are named by their element.
         """
-        if not self._spec.advisory:
+        if not self.doc or not self._spec.advisory:
             return
         unchecked = [
             rule.element_description or self._spec.rule_id(rule)
@@ -715,7 +717,7 @@ class RuleBasedChecker(BaseChecker):
             attr: name for name, (attr, _) in self._COMPONENTS_WITHOUT_INFO.items()
         }
         attrs = (
-            _COMPONENT_ELEMENT_ATTRS.get(_element_id(rule), "")
+            _COMPONENT_ELEMENT_ATTRS.get(element_id_of(rule), "")
             for rule in rules
             if not rule.component_kinds and not rule.is_roll_up
         )
@@ -733,7 +735,7 @@ class RuleBasedChecker(BaseChecker):
         position = {element: i for i, element in enumerate(self._ELEMENT_ORDER)}
         top_level = sorted(
             (rule for rule in self._spec.rules if not rule.parent),
-            key=lambda rule: position.get(_element_id(rule), len(position)),
+            key=lambda rule: position.get(element_id_of(rule), len(position)),
         )
         active = self._spec.active_rules(self._maturity)
         return [
@@ -952,7 +954,7 @@ class RuleBasedChecker(BaseChecker):
         """
         rule_id = self._spec.rule_id(rule)
         kinds = rule.probe.component_kinds if rule.probe else ()
-        if rule.status != "active":
+        if rule.status != "active" or self.sbom_spec in rule.not_checked_on:
             return RuleResult(rule_id=rule_id, outcome="not-checked")
         if rule.maturity > self._maturity:
             return RuleResult(rule_id=rule_id, outcome="out-of-scope")
