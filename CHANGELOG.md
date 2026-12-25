@@ -85,14 +85,13 @@ and this project adheres to [Semantic Versioning][semver].
   - An agent with a name that a component is `availableFrom` counts as its
     supplier; for `ntia`, so does `originatedBy`
   - For `fsct3`, a `SoftwareAgent` is not an author
-  - For `fsct3`, an `availableFrom` relationship to `NoAssertionElement` passes,
-    with an advisory message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes")
   - SPDX 3.0.1 has no way to state a supplier as "no assertion", as FSCT 3rd ed.
     §2.3.1 allows: `suppliedBy` takes an `Agent`, which `NoAssertionElement` is not
     (Core/Properties/suppliedBy, Core/Individuals/NoAssertionElement), and an
-    absent supplier has no default meaning. So for `fsct3` the supplier is missing.
-    This is a gap between FSCT and SPDX 3, and may change if SPDX gets a way to
-    state it; until then, name the supplier
+    absent supplier has no default meaning; an `availableFrom` relationship to
+    `NoAssertionElement` is about an additional supplier. So for `fsct3` the
+    supplier is missing. This is a gap between FSCT and SPDX 3, and may change if
+    SPDX gets a way to state it; until then, name the supplier
 - Verdicts also change for `ntia` and `fsct3` on SPDX 2 ([#NNN]):
   - For `fsct3`, a supplier stated as `NOASSERTION` passes, with an advisory
     message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes"). For `ntia`, a

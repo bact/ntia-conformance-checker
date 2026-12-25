@@ -625,7 +625,6 @@ IMPORTED_ONLY = (
 # relationships to parts.
 no_suppliers = _set(PACKAGE, suppliedBy=None, originatedBy=None)
 no_parts = _drop("contains")
-FROM_UNKNOWN = [no_suppliers, _link("availableFrom", NO_ASSERTION)]
 # A second component, that misses all but its name and version.
 WITH_LIB = [
     _add("software_Package", spdxId=LIB, name="lib", software_packageVersion="1"),
@@ -659,8 +658,7 @@ CASES: list[tuple[dict[str, str], list[Edit], bool, str]] = [
     (SUPPLIED_BY, [_supplied(NO_LICENSE)], False, ""),
     (SUPPLIED_BY, [_supplied(NO_LICENSE_ALIAS)], False, ""),
     (SUPPLIED_BY, [_set("Organization", name="NOASSERTION")], False, ""),
-    (NTIA_SUPPLIER, FROM_UNKNOWN, False, ""),
-    (FSCT_SUPPLIER, FROM_UNKNOWN, True, f"{NOT_KNOWN}: {DATASET}"),
+    (SUPPLIED_BY, [no_suppliers, _link("availableFrom", NO_ASSERTION)], False, ""),
     # The originator is a supplier for NTIA only
     (NTIA_SUPPLIER, [_set(PACKAGE, suppliedBy=None)], True, ""),
     (FSCT_SUPPLIER, [_set(PACKAGE, suppliedBy=None)], False, ""),
