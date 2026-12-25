@@ -402,14 +402,15 @@ class SbomAdapter(ABC):
 
     def document_declares(self, properties: Sequence[str]) -> bool:
         """
-        Check if the document or its creation information has an SPDX 3 property.
+        Check if the SBOM has an SPDX 3 property, itself or in its creation information.
 
         Args:
             properties: SPDX 3 properties, as in
                 :meth:`get_components_without_properties`.
 
         Returns:
-            bool: True if at least one of the properties has a value.
+            bool: True if the document, or every ``Bom`` that is a root of it, has
+                a value for at least one of the properties.
 
         Raises:
             ValueError: If the SBOM is not SPDX 3.

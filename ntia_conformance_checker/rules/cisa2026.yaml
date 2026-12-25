@@ -59,6 +59,9 @@ categories:
 
 rules:
   # ---- SBOM Metadata ---------------------------------------------------
+  # On SPDX 3, the document states the author, time, format version and tool of the
+  # SBOMs that it holds, or every `Bom` that is a root of it states its own
+  # (SPDX 3.0.1 Core/Classes/Bom, Core/Classes/CreationInfo).
 
   # "This element captures the entity operating the tool to generate the SBOM, not
   # the tool itself." So neither a tool (`createdUsing`) nor a `SoftwareAgent` is an

@@ -474,7 +474,7 @@ class BaseChecker(ABC):
 
     def document_declares(self, properties: Sequence[str]) -> bool:
         """
-        Check if the document or its creation information has an SPDX 3 property.
+        Check if the SBOM has an SPDX 3 property, itself or in its creation information.
 
         See :meth:`.SbomAdapter.document_declares`.
         """

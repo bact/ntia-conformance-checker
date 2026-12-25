@@ -618,7 +618,9 @@ def require_relationship(  # pylint: disable=too-many-arguments
 def require_document_property(
     checker: CheckerProtocol, *, properties: list[str]
 ) -> Iterable[Finding]:
-    """Require the document or its creation information to have a property.
+    """Require the SBOM or its creation information to have a property.
+
+    The document, or every ``Bom`` that is a root of it, must have one.
 
     Args:
         checker: the running checker instance.
@@ -629,7 +631,7 @@ def require_document_property(
             ``dataLicense`` counts as in :func:`require_relationship`.
 
     Yields:
-        Finding: One for the document if it has none of the properties.
+        Finding: One for the document if that is not so.
     """
     if not checker.document_declares(properties):
         yield Finding(component_id="document")

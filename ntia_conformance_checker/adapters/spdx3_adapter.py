@@ -5,7 +5,7 @@
 """SPDX 3.x specific data extraction adapter."""
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from functools import cached_property
 from typing import Any, Union
 
@@ -160,20 +160,50 @@ class Spdx3Adapter(SbomAdapter):
             return getattr(doc_creation_info, "specVersion", None)
         return None
 
+    def check_doc_version(self) -> bool:
+        return self._has_creation_value("specVersion")
+
     def check_author(self) -> bool:
-        doc_creation_info = getattr(self.spdx3_doc, "creationInfo", None)
-        if doc_creation_info:
-            return bool(getattr(doc_creation_info, "createdBy", []))
-        return False
+        return self._has_creation_value("createdBy")
 
     def has_author_of_type(self, agent_types: Sequence[str]) -> bool:
         return self.document_declares([f"createdBy@{name}" for name in agent_types])
 
     def check_timestamp(self) -> bool:
-        doc_creation_info = getattr(self.spdx3_doc, "creationInfo", None)
-        if doc_creation_info:
-            return bool(getattr(doc_creation_info, "created", None))
-        return False
+        return self._has_creation_value("created")
+
+    def _has_creation_value(self, name: str) -> bool:
+        """
+        Check if the creation information of the SBOM has a value.
+
+        Args:
+            name: A property of ``CreationInfo``.
+
+        Returns:
+            bool: True if it has one, by :meth:`_sbom_meets`.
+        """
+        return self._sbom_meets(
+            lambda obj: bool(getattr(getattr(obj, "creationInfo", None), name, None))
+        )
+
+    def _sbom_meets(self, test: Callable[[Any], bool]) -> bool:
+        """
+        Check if what a file says about its SBOMs meets a test.
+
+        Each ``Bom`` that is a root of the document is an SBOM (SPDX 3.0.1
+        Core/Classes/Bom; an ``Sbom`` is one). What it does not say, the
+        document that holds it can say for it.
+
+        Args:
+            test: Takes the ``Bom`` or the ``SpdxDocument``.
+
+        Returns:
+            bool: True if the document, or every root ``Bom``, meets the test.
+        """
+        if not self.spdx3_doc:
+            return False
+        boms = [r for r in self.spdx3_doc.rootElement if isinstance(r, spdx3.Bom)]
+        return test(self.spdx3_doc) or (bool(boms) and all(map(test, boms)))
 
     def get_sbom_name(self) -> str:
         return getattr(self.spdx3_doc, "name", "")
@@ -731,11 +761,12 @@ class Spdx3Adapter(SbomAdapter):
         return self.get_ids_with_no_assertion(*_NO_ASSERTION_SOURCES[attribute])
 
     def document_declares(self, properties: Sequence[str]) -> bool:
-        creation_info = getattr(self.spdx3_doc, "creationInfo", None)
-        return any(
-            self._has_property(obj, prop)
-            for obj in (self.spdx3_doc, creation_info)
-            for prop in properties
+        return self._sbom_meets(
+            lambda element: any(
+                self._has_property(obj, prop)
+                for obj in (element, getattr(element, "creationInfo", None))
+                for prop in properties
+            )
         )
 
     def get_total_number_components(self) -> int:

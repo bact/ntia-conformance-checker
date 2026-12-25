@@ -86,6 +86,11 @@ and this project adheres to [Semantic Versioning][semver].
 
 ### Changed
 
+- An SPDX 3 file can state the author, time, format version and tool of its SBOMs
+  in the document, as before, or in every `Bom` (such as an `Sbom`) that is a root of
+  it. So for `fsct3` and `cisa2026` a document whose only author is a
+  `SoftwareAgent` has an author if every SBOM in it names one. No SBOM that passed
+  fails ([#NNN])
 - **An SPDX 2 SBOM that names only a tool as its creator no longer passes `ntia`
   or `fsct3`.** Add a creator that is a `Person` or an `Organization`, with a name
   that is not blank or `NOASSERTION`, such as `Creator: Organization: Example`
