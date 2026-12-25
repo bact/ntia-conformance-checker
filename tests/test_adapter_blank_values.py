@@ -6,6 +6,7 @@
 
 import json
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -174,3 +175,15 @@ def test_spdx2_parsed_keywords(
     result = getattr(adapter, f"get_components_without_{method}")({package["SPDXID"]})
 
     assert bool(result) is missing
+
+
+@pytest.mark.parametrize(
+    ("value", "states"),
+    [(datetime(2026, 1, 1, tzinfo=timezone.utc), False), ("NOASSERTION", True)],
+)
+def test_no_assertion_in_any_property(value: object, states: bool) -> None:
+    """A date is no "no assertion", and no error."""
+    adapter = _spdx3("builtTime", value)
+    assert adapter.get_ids_with_no_assertion(["builtTime"], []) == (
+        {PKG_ID} if states else set()
+    )
