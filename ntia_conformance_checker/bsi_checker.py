@@ -2,6 +2,7 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
+# pylint: disable=too-many-lines  # The rule file for BSI is to replace most of it
 """BSI Minimum Elements checking functionality."""
 
 from __future__ import annotations
@@ -62,6 +63,38 @@ def _ids_with_license_expression(
         for from_id, to_ids in iter_relationships_by_type(object_set, rel_type)
         if any(_is_license_expression(object_set.find_by_id(t)) for t in to_ids)
     }
+
+
+# External reference types that can hold a source code URI (SPDX 3.0.1
+# Core/Vocabularies/ExternalRefType), lower case. BSI TR-03183-2 v2.1.0 §8.2
+# Table 11 "Source code URI" maps it to ``sourceArtifact``. ``vcs`` counts too,
+# because §5.2.4 Table 5 "Source code URI" describes the URI as the source code
+# version in its repository, or the repository itself.
+_SOURCE_CODE_REF_TYPES = frozenset({"sourceartifact", "vcs"})
+
+
+def _has_source_code_uri(obj: object) -> bool:
+    """
+    Check whether an element has a source code URI.
+
+    The URI is a ``locator`` of an ``externalRef`` whose ``externalRefType``
+    is in ``_SOURCE_CODE_REF_TYPES``. ``locator`` is a list, and may be empty
+    (SPDX 3.0.1 Core/Classes/ExternalRef).
+
+    Args:
+        obj: The source artifact that ``generates`` the component.
+
+    Returns:
+        bool: True if ``obj`` has a ``sourceArtifact`` or ``vcs`` reference
+        with at least one non-blank locator.
+    """
+    for ext_ref in getattr(obj, "externalRef", None) or []:
+        ref_type = str(getattr(ext_ref, "externalRefType", "") or "")
+        if ref_type.rsplit("/", maxsplit=1)[-1].lower() not in _SOURCE_CODE_REF_TYPES:
+            continue
+        if any(str(loc).strip() for loc in getattr(ext_ref, "locator", None) or []):
+            return True
+    return False
 
 
 # BSI TR-03183-2 v2.1.0 §4 "SBOM formats": an SBOM MUST be valid "System
@@ -746,6 +779,12 @@ class BSIChecker(BaseChecker):
         """
         Check if the component has a Source code URI.
         BSI Requirement: MUST be included IF it exists (Additional Data Field).
+
+        BSI TR-03183-2 v2.1.0 §8.2 Table 11 "Source code URI": a source
+        artifact (``software_primaryPurpose`` ``source``) that ``generates``
+        the component, with a ``sourceArtifact`` external reference. A ``vcs``
+        reference counts too (§5.2.4 Table 5 "Source code URI"). Other
+        external reference types, or one without a locator, do not count.
         """
         missing: list[tuple[str, str]] = []
         if not isinstance(self.doc, spdx3.SHACLObjectSet):
@@ -777,7 +816,7 @@ class BSIChecker(BaseChecker):
                 purposes_str = [str(p).lower() for p in purposes]
 
                 if any("source" in p for p in purposes_str):
-                    if getattr(obj, "externalRef", []):
+                    if _has_source_code_uri(obj):
                         is_valid_source = True
 
             if is_valid_source:

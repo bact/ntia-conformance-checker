@@ -255,9 +255,6 @@ and this project adheres to [Semantic Versioning][semver].
   element without `spdxId`, an unknown or abstract type, or a `@graph` that
   is not a list, is reported as a parsing error, not raised as an exception
   ([#507])
-- `--output-file` is honored with `--output print` (the default): the text
-  report is written to the file instead of only printing to the console
-  ([#517])
 - SPDX 3 SBOM type (FSCT3 "SBOM generation context") is read from the root
   that is an `Sbom`, not only from the first root; a document may have
   several roots ([#507])
@@ -273,6 +270,13 @@ and this project adheres to [Semantic Versioning][semver].
   license expression ([#NNN])
 - `https://spdx.org/`, which the SPDX 3.0.1 model says is the same as
   `SpdxOrganization`, is read as such, not as a missing element ([#NNN])
+- `--comply bsi`: a source code URI must be an external reference of type
+  `sourceArtifact` (BSI TR-03183-2 v2.1.0 §8.2 Table 11 "Source code URI") or
+  `vcs` (a repository URL, §5.2.4 Table 5) with a locator; any other external
+  reference no longer counts ([#515])
+- `--output-file` is honored with `--output print` (the default): the text
+  report is written to the file instead of only printing to the console
+  ([#517])
 
 [#502]: https://github.com/spdx/ntia-conformance-checker/pull/502
 [#503]: https://github.com/spdx/ntia-conformance-checker/pull/503
@@ -280,6 +284,7 @@ and this project adheres to [Semantic Versioning][semver].
 [#506]: https://github.com/spdx/ntia-conformance-checker/pull/506
 [#507]: https://github.com/spdx/ntia-conformance-checker/pull/507
 [#509]: https://github.com/spdx/ntia-conformance-checker/pull/509
+[#515]: https://github.com/spdx/ntia-conformance-checker/pull/515
 [#517]: https://github.com/spdx/ntia-conformance-checker/issues/517
 [#519]: https://github.com/spdx/ntia-conformance-checker/pull/519
 [#520]: https://github.com/spdx/ntia-conformance-checker/pull/520
