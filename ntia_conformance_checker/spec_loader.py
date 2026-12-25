@@ -80,8 +80,8 @@ from .spec import (
     SpecRule,
     SpecTaxonomies,
     Status,
-    check_kinds,
 )
+from .spec_kinds import check_kinds
 from .spec_probes import acceptance_values_problem, probe_problem
 
 # ``taxonomies`` is allowed as a key in the ``spec`` block but built manually
@@ -622,7 +622,7 @@ def _build_kinds(
     Raises:
         SpecLoadError: If ``raw`` is not a mapping of kinds to definitions of
             the right form (see :func:`_build_kind`), or
-            :func:`~.spec.check_kinds` does not accept them.
+            :func:`~.spec_kinds.check_kinds` does not accept them.
     """
     if not isinstance(raw, dict):
         raise SpecLoadError(f"{path}: spec kinds must be a mapping; got {raw!r}")
@@ -645,7 +645,7 @@ def _build_kind(name: object, raw: Any, path: Path) -> SpecKind:
         path: The YAML file, for error messages.
 
     Returns:
-        SpecKind: The definition; :func:`~.spec.check_kinds` says if it is
+        SpecKind: The definition; :func:`~.spec_kinds.check_kinds` says if it is
             valid.
 
     Raises:
