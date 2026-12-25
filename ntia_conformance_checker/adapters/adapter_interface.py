@@ -322,7 +322,10 @@ class SbomAdapter(ABC):
         Args:
             kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
             properties: SPDX 3 property names; ``name/value`` for a value of a
-                vocabulary, such as ``software_primaryPurpose/container``;
+                vocabulary, such as ``software_primaryPurpose/container``, and
+                ``name/value~form`` if the text of an external identifier or
+                reference of that type must have a form in
+                :data:`~.spdx3_utils.SPDX3_VALUE_FORMS`; ``name=text`` for a text;
                 ``a.b`` for a property ``b`` of the value of ``a``, such as
                 ``originatedBy.name``; or ``name@Type``, alone or in a path, for
                 a value of that type, such as ``verifiedUsing@Hash.hashValue``.
@@ -358,6 +361,35 @@ class SbomAdapter(ABC):
 
         Returns:
             list[tuple[str, str]]: (component_name, spdx_id) of each component.
+
+        Raises:
+            ValueError: If the SBOM is not SPDX 3.
+        """
+        raise ValueError(_SPDX3_ONLY)
+
+    def get_components_without_relationship_statements(
+        self,
+        kind: str,
+        pattern: RelationshipPattern,
+        has: Sequence[str],
+        reachable_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve components of a kind that do not state relationships in full.
+
+        Args:
+            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
+            pattern: The relationships from the component that count, by
+                ``relationships`` and ``relationship_has``. What is at their
+                other end is not looked at.
+            has: Names of SPDX 3 properties; each of these relationships must have
+                one of them, for which "no assertion" is a value. Empty: not
+                tested.
+            reachable_ids: IDs of the components to check.
+
+        Returns:
+            list[tuple[str, str]]: (component_name, spdx_id) of each component
+                that has no such relationship, or one without the properties.
 
         Raises:
             ValueError: If the SBOM is not SPDX 3.

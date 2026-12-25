@@ -66,6 +66,13 @@ class CheckerProtocol(Protocol):
         """See :meth:`.SbomAdapter.get_components_without_relationships`."""
         raise NotImplementedError
 
+    def components_without_relationship_statement(
+        self, kind: str, pattern: RelationshipPattern, has: Sequence[str] = ()
+    ) -> list[tuple[str, str]]:
+        """See
+        :meth:`.SbomAdapter.get_components_without_relationship_statements`."""
+        raise NotImplementedError
+
     def has_components(self, kind: str) -> bool:
         """True iff the SBOM has a reachable component of ``kind``."""
         raise NotImplementedError

@@ -12,6 +12,7 @@ from spdx_python_model.bindings import v3_0_1 as spdx3
 from ntia_conformance_checker.spdx3_utils import (
     SPDX3_INDIVIDUAL_ALIASES,
     SPDX3_TYPED_PROPERTIES,
+    SPDX3_VALUE_FORMS,
     get_spdx3_attribute_name,
 )
 
@@ -227,14 +228,30 @@ def _is_cryptographic_hash(
     return algorithm not in _NOT_CRYPTOGRAPHIC_HASHES and is_hash_value(value.hashValue)
 
 
+def _identifying_texts(value: object) -> list[Any]:
+    """Get what a content identifier, an external identifier or an external
+    reference holds in its ``_IDENTIFYING_PROPERTIES``."""
+    return [
+        text
+        for prop in _IDENTIFYING_PROPERTIES
+        for text in _as_list(getattr(value, prop, None))
+    ]
+
+
+def _has_form(value: object, form: str) -> bool:
+    """Check whether an external identifier or reference has a text of a form in
+    ``SPDX3_VALUE_FORMS``."""
+    pattern = SPDX3_VALUE_FORMS[form]
+    return any(pattern.search(text) for text in _identifying_texts(value))
+
+
 def _has_identifier(value: spdx3.SHACLObject) -> bool:
     """Check whether a content identifier, an external identifier or an external
     reference has a text that ``is_identifier``."""
     type_ = _local_name(getattr(value, "externalIdentifierType", ""))
     return any(
         is_identifier(text, package_url=type_ == "packageUrl")
-        for prop in _IDENTIFYING_PROPERTIES
-        for text in _as_list(getattr(value, prop, None))
+        for text in _identifying_texts(value)
     )
 
 

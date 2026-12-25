@@ -40,6 +40,7 @@ from .adapter_interface import SbomAdapter, is_identifier
 from .spdx3_values import (
     _as_list,
     _get_value,
+    _has_form,
     _identifies_component,
     _is_blank,
     _is_blank_ref,
@@ -541,10 +542,11 @@ class Spdx3Adapter(SbomAdapter):
         Args:
             obj: An SPDX 3 object.
             prop: The property name, or ``name/value`` for one value of a
-                vocabulary (see ``_values_of_type``), or ``a.b`` for a property
-                ``b`` of the value of ``a`` (see ``_nested_objects``). A
-                property without ``/value`` can be ``name@Type`` (see
-                ``_get_values``).
+                vocabulary (see ``_values_of_type``), ``name/value~form`` if its
+                text must have a form (see ``_has_form``), ``name=text`` for a
+                text, or ``a.b`` for a property ``b`` of the value of ``a`` (see
+                ``_nested_objects``). A property without ``/value`` or ``=text``
+                can be ``name@Type`` (see ``_get_values``).
             noassertion: Whether ``NOASSERTION`` strings say nothing, as in
                 ``_NOASSERTION_PROPERTIES`` and as the name of an agent.
 
@@ -553,15 +555,18 @@ class Spdx3Adapter(SbomAdapter):
                 path, an external identifier whose type does not identify a
                 component counts only if the path asks for a type.
         """
+        prop, equals, text = prop.partition("=")
         head, _, rest = prop.partition(".")
         if rest:
             name, _ = split_spdx3_path_segment(head)
             noassertion = noassertion or name in _NOASSERTION_PROPERTIES
             any_type = rest.startswith("externalIdentifierType/")
             return any(
-                self._has_property(item, rest, noassertion)
+                self._has_property(item, f"{rest}{equals}{text}", noassertion)
                 for item in self._nested_objects(obj, head, noassertion, any_type)
             )
+        if equals:
+            return text in _as_list(_get_value(obj, prop))
         prop, _, wanted = prop.partition("/")
         name, _ = split_spdx3_path_segment(prop)
         noassertion = (
@@ -570,7 +575,10 @@ class Spdx3Adapter(SbomAdapter):
             or (name == "name" and isinstance(obj, spdx3.Agent))
         )
         if wanted:
+            wanted, _, form = wanted.partition("~")
             values = _values_of_type(_get_value(obj, prop), prop, wanted)
+            if form:
+                values = [value for value in values if _has_form(value, form)]
             return _is_stated(values, noassertion)
         return self._has_value(obj, prop, noassertion)
 
@@ -771,6 +779,36 @@ class Spdx3Adapter(SbomAdapter):
             if not _has_walk(entry[1], levels, frozenset())
         ]
 
+    def get_components_without_relationship_statements(
+        self,
+        kind: str,
+        pattern: RelationshipPattern,
+        has: Sequence[str],
+        reachable_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        stated: dict[str, bool] = {}
+        for rel in self.object_set.foreach_type(spdx3.Relationship):
+            if _local_name(rel.relationshipType) not in pattern.relationships:
+                continue
+            wanted = pattern.relationship_has
+            if wanted and not self._has_any_property(rel, wanted):
+                continue
+            from_id = get_spdx3_element_id(rel.from_)
+            complete = not has or any(self._has_or_no_assertion(rel, p) for p in has)
+            stated[from_id] = complete and stated.get(from_id, True)
+        return [
+            entry
+            for entry in self.get_components_of_kind(kind, reachable_ids)
+            if not stated.get(entry[1])
+        ]
+
+    def _has_or_no_assertion(self, rel: spdx3.Relationship, name: str) -> bool:
+        """Check if a relationship states a property, given by its name only, or
+        states "no assertion" in it."""
+        return self._has_property(rel, name) or any(
+            map(_is_no_assertion, _as_list(_get_value(rel, name)))
+        )
+
     def get_element_names(self) -> dict[str, str]:
         return {
             get_spdx3_element_id(element): element.name.strip()
@@ -781,7 +819,7 @@ class Spdx3Adapter(SbomAdapter):
     def get_ids_with_no_assertion(
         self, properties: Sequence[str], relationships: Sequence[str]
     ) -> set[str]:
-        names = {re.split("[@./]", prop)[0] for prop in properties}
+        names = {re.split("[@./=]", prop)[0] for prop in properties}
         # No object property of a package, such as suppliedBy, which takes an Agent,
         # allows a no-assertion individual (SPDX 3.0.1 Core/Properties/suppliedBy,
         # Core/Individuals/NoAssertionElement)

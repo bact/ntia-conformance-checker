@@ -470,6 +470,18 @@ class BaseChecker(ABC):
             kind, pattern, self.reachable_component_ids
         )
 
+    def components_without_relationship_statement(
+        self, kind: str, pattern: RelationshipPattern, has: Sequence[str] = ()
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve reachable components of a kind that do not state relationships in full.
+
+        See :meth:`.SbomAdapter.get_components_without_relationship_statements`.
+        """
+        return self.adapter.get_components_without_relationship_statements(
+            kind, pattern, has, self.reachable_component_ids
+        )
+
     def has_components(self, kind: str) -> bool:
         """
         Check if the SBOM has a reachable component of a kind.

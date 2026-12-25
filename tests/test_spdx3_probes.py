@@ -868,6 +868,7 @@ def test_sarif_of_an_inapplicable_sub_rule(tmp_path: Path) -> None:
 PROBES = [
     ("property", f"kind: component, {VERSION}"),
     ("relationship", "kind: component, relationships: [contains]"),
+    ("relationship_statement", "kind: component, relationships: [contains]"),
     ("document_property", "properties: [createdUsing]"),
     ("spec_version", "minimum: 3.0.1"),
 ]

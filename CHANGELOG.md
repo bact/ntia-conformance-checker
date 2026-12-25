@@ -57,6 +57,13 @@ and this project adheres to [Semantic Versioning][semver].
   would run it on SPDX 2, are errors when the file is loaded ([#NNN])
 - `require_spec_version`, a probe for rule files: the document is in a `minimum`
   version of SPDX 3 or a higher one ([#NNN])
+- `require_relationship_statement`, a probe for rule files: a component is the
+  `from` end of a relationship, whatever is at the other end, and every such
+  relationship `has` a property, such as `completeness`, also if it is "no
+  assertion" ([#NNN])
+- In the probes of SPDX 3 properties: `name=text` asks for one text, such as
+  `comment=reviewed`, and `value_forms` for an external identifier or reference
+  that looks like an `email` address or a `url` ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a
     probe that evaluates the rule on it instead. Every report takes its result

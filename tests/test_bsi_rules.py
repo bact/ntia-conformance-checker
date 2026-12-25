@@ -27,18 +27,21 @@ BASE = "https://example.com/spdx/"
 # components that do not meet it
 LISTS = {
     "FMT-001": "",
+    "COMP-001": "components_without_creators",
     "COMP-002": "components_without_names",
     "COMP-003": "components_without_versions",
+    "COMP-005": "components_without_dependency_completeness",
     "COMP-006": "components_without_concluded_licenses",
     "COMP-011": "components_without_source_code_uris",
     "COMP-013": "components_without_unique_identifiers",
     "COMP-014": "components_without_original_licenses",
+    "COMP-015": "components_without_effective_licenses",
     "COMP-016": "components_without_source_code_hashes",
     "COMP-017": "components_without_security_txt",
     "COMP-018": "components_without_bom_references",
 }
 NOT_CHECKED = {"FMT-002", "COMP-008", "COMP-009"}
-REQUIRED = {"FMT-001", "COMP-002", "COMP-003", "COMP-006"}
+REQUIRED = {"FMT-001", "COMP-001", "COMP-002", "COMP-003", "COMP-005", "COMP-006"}
 
 Graph = list[dict[str, Any]]
 Edit = Callable[[Graph], None]
@@ -140,10 +143,25 @@ def _expression(text: str) -> Edit:
     return _set("license-01", simplelicensing_licenseExpression=text)
 
 
-def _identifier(type_: str, text: str = "x") -> Edit:
-    """Set the external identifier of the package."""
+def _identifier(type_: str, text: str = "x", name: str = "package-01") -> Edit:
+    """Set the external identifier of an element."""
     value = {"type": "ExternalIdentifier", "externalIdentifierType": type_}
-    return _set("package-01", externalIdentifier=[{**value, "identifier": text}])
+    return _set(name, externalIdentifier=[{**value, "identifier": text}])
+
+
+def _creator(type_: str, text: str, agent: str = "Organization") -> Edit:
+    """Set the creator of the package to an agent with an external identifier."""
+    return _all(
+        _add(agent, "agent"),
+        _identifier(type_, text, "agent"),
+        _set("package-01", originatedBy=[BASE + "agent"]),
+    )
+
+
+def _depends(ident: str, **properties: Any) -> Edit:
+    """Add a relationship of the package to a component that is not defined."""
+    ends = {"from": BASE + "package-01", "to": [BASE + "ghost"]}
+    return _add("Relationship", ident, **{**ends, **properties})
 
 
 def _ref(name: str, type_: str, *locators: str) -> Edit:
@@ -175,6 +193,8 @@ def _add_second(graph: Graph) -> None:
     _set("sbom-01", rootElement=[BASE + "package-01", BASE + "package-02"])(graph)
 
 
+DEPENDENCY = "rel-dependency-01"
+NO_ASSERTION = "https://spdx.org/rdf/3.0.1/terms/Core/NoAssertionElement"
 LICENSE = "expandedlicensing_ListedLicense"
 TEXT = "simplelicensing_SimpleLicensingText"
 MIT = "https://spdx.org/licenses/MIT"
@@ -203,6 +223,66 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
     "second component": (_add_second, FIELDS - {"COMP-002"}),
     "no component": (_drop("package-01"), set(FIELDS)),
     "floating component": (_add("software_Package", "package-02"), set()),
+    **{
+        f"creator {case}": (_creator(*case), set() if passes else {"COMP-001"})
+        for case, passes in {
+            ("email", "a@example.com"): True,
+            ("email", "@", "Person"): True,
+            ("email", "https://example.com"): False,
+            ("urlScheme", "http://example.com", "Person"): True,
+            ("urlScheme", "HTTPS://example.com"): False,
+            ("urlScheme", " https://example.com"): False,
+            ("other", "https://example.com"): True,
+            ("other", "example.com"): False,
+            ("securityOther", "https://example.com"): True,
+            ("gitoid", "https://example.com"): False,
+            ("email", "a@example.com", "SoftwareAgent"): False,
+            ("email", "a@example.com", "Agent"): False,
+        }.items()
+    },
+    "no creator": (_set("package-01", originatedBy=None), {"COMP-001"}),
+    "undefined creator": (_drop("person-01"), {"COMP-001"}),
+    "supplier is no creator": (
+        _set("package-01", originatedBy=None, suppliedBy=BASE + "person-01"),
+        {"COMP-001"},
+    ),
+    "one of two creators": (
+        _all(
+            _add("Person", "agent"),
+            _set("package-01", originatedBy=[BASE + "agent", BASE + "person-01"]),
+        ),
+        set(),
+    ),
+    "no dependency": (_drop(DEPENDENCY), {"COMP-005"}),
+    "no completeness": (_set(DEPENDENCY, completeness=None), {"COMP-005"}),
+    "dependency of another type": (
+        _set(DEPENDENCY, relationshipType="hasStaticLink"),
+        {"COMP-005"},
+    ),
+    "completeness no assertion": (_set(DEPENDENCY, completeness="noAssertion"), set()),
+    "contains": (
+        _set(DEPENDENCY, relationshipType="contains", completeness="incomplete"),
+        set(),
+    ),
+    "one of two without completeness": (
+        _depends("rel-2", relationshipType="contains", to=[BASE + "file-01"]),
+        {"COMP-005"},
+    ),
+    **{
+        f"to {to}": (_all(_set(DEPENDENCY, to=to), _set("rel-05", to=to)), set())
+        for to in (list[str](), [NO_ASSERTION], [BASE + "package-01"], [BASE + "ghost"])
+    },
+    "no effective license": (_drop("rel-05"), {"COMP-015"}),
+    "no comment": (_set("rel-05", comment=None), {"COMP-015"}),
+    "another comment": (_set("rel-05", comment="hasEffective"), {"COMP-015"}),
+    "comment on another type": (
+        _set("rel-05", relationshipType="hasConcludedLicense"),
+        {"COMP-015"},
+    ),
+    "another relationship of type other": (
+        _depends("rel-2", relationshipType="other", comment="x"),
+        set(),
+    ),
     "no concluded license": (_drop("rel-02"), {"COMP-006"}),
     "no assertion": (_expression("NOASSERTION"), {"COMP-006"}),
     "NONE as expression": (_expression("NONE"), set()),
@@ -252,13 +332,18 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
 
 # Name: edit, the rules that fail although their rows of BSIChecker pass. Exception X1:
 # the value of a hash must be hexadecimal or base64. Exception X2: a text that
-# identifies or locates nothing does not count. Exception X5: a component is no
+# identifies or locates nothing does not count. Exception X4: the comment of an effective
+# license is the text of Table 12, and no more. Exception X5: a component is no
 # evidence for itself.
 EXCEPTIONS: dict[str, tuple[Edit, set[str]]] = {
     "X1": (_hash("source-01", "sha512", "not a hash!"), {"COMP-016"}),
     "X2 source, locator NONE": (
         _ref("source-01", "sourceArtifact", "NONE"),
         {"COMP-011"},
+    ),
+    "X4": (
+        _set("rel-05", comment="hasEffectiveLicense: MIT"),
+        {"COMP-015"},
     ),
     "X5 source generates itself": (
         _all(
@@ -335,10 +420,11 @@ def test_spdx2(path: str) -> None:
 
 
 def _mutate(graph: Graph, rng: random.Random) -> None:
-    """Remove an object or a property, or point a relationship elsewhere."""
+    """Remove an object or a property, point a relationship elsewhere, or change
+    its type or the external identifier of an object."""
     obj = rng.choice(graph)
     ids = [o["spdxId"] for o in graph if "spdxId" in o]
-    action = rng.choice(["object", "property", "blank", "to", "from"])
+    action = rng.choice(["object", "property", "blank", "to", "from", "kind"])
     keys = sorted(obj.keys() - {"type", "@id", "spdxId", "creationInfo"})
     texts = [key for key in keys if isinstance(obj[key], str)]
     if action == "object" and obj["type"] not in ("CreationInfo", "SpdxDocument"):
@@ -349,6 +435,12 @@ def _mutate(graph: Graph, rng: random.Random) -> None:
         obj["name"] = " "
     elif action in obj:
         obj[action] = [rng.choice(ids)] if action == "to" else rng.choice(ids)
+    elif action == "kind" and "relationshipType" in obj:
+        obj["relationshipType"] = rng.choice(["contains", "dependsOn", "other"])
+    elif action == "kind" and "externalIdentifier" in obj:
+        type_ = rng.choice(["email", "urlScheme", "other", "securityOther", "gitoid"])
+        text = rng.choice(["a@example.com", "https://example.com", "x"])
+        _identifier(type_, text, obj["spdxId"][len(BASE) :])(graph)
 
 
 @pytest.mark.parametrize("seed", range(50))

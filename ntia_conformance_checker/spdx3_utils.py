@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from functools import lru_cache
 from keyword import iskeyword
 from typing import TYPE_CHECKING, Any, Union
@@ -143,6 +144,13 @@ def get_spdx3_attribute_name(prop: str) -> str:
 SPDX3_TYPED_PROPERTIES: dict[str, tuple[type[spdx3.SHACLObject], str]] = {
     "externalIdentifier": (spdx3.ExternalIdentifier, "externalIdentifierType"),
     "externalRef": (spdx3.ExternalRef, "externalRefType"),
+}
+
+#: Forms that a rule can ask of the text of an external identifier or reference,
+#: each with what the text must contain.
+SPDX3_VALUE_FORMS: dict[str, re.Pattern[str]] = {
+    "email": re.compile("@"),
+    "url": re.compile("^https?://"),
 }
 
 
@@ -318,6 +326,14 @@ def get_spdx3_vocabulary(cls: type[spdx3.SHACLObject], prop: str) -> frozenset[s
     cls, prop = SPDX3_TYPED_PROPERTIES.get(prop, (cls, prop))
     if prop not in get_spdx3_property_names(cls):
         return frozenset()
+    # mypy takes the __hash__ of the instances for that of the class
+    return _accepted_entries(cls, prop)  # type: ignore[arg-type]
+
+
+@lru_cache(maxsize=None)
+def _accepted_entries(cls: type[spdx3.SHACLObject], prop: str) -> frozenset[str]:
+    """Get the vocabulary entries that a property accepts; empty if it accepts
+    any IRI. See :func:`get_spdx3_vocabulary`."""
     obj = cls()
     if _accepts(obj, prop, "https://example.org/not-an-entry"):
         return frozenset()
@@ -326,6 +342,29 @@ def get_spdx3_vocabulary(cls: type[spdx3.SHACLObject], prop: str) -> frozenset[s
         for vocabulary in spdx3.SHACLObject.CLASSES.values()
         for iri in vocabulary.NAMED_INDIVIDUALS.values()
         if _accepts(obj, prop, iri)
+    )
+
+
+def spdx3_property_takes_text(
+    cls: type[spdx3.SHACLObject], prop: str, text: str
+) -> bool:
+    """
+    Check if a property of an SPDX 3 class can have a text as its value.
+
+    Args:
+        cls: A class of the SPDX 3 model bindings; not abstract.
+        prop: A property name as in SPDX 3 JSON.
+        text: The text.
+
+    Returns:
+        bool: True if the class has the property, its values are strings and not
+            objects or entries of a vocabulary, and the text is a valid one.
+    """
+    return (
+        prop in get_spdx3_property_names(cls)
+        and not get_spdx3_range_classes(cls, prop)
+        and not get_spdx3_vocabulary(cls, prop)
+        and _accepts(cls(), prop, text)
     )
 
 

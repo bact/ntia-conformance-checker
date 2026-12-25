@@ -94,6 +94,15 @@ class NullAdapter(SbomAdapter):
     ) -> list[tuple[str, str]]:
         return []
 
+    def get_components_without_relationship_statements(
+        self,
+        kind: str,
+        pattern: RelationshipPattern,
+        has: Sequence[str],
+        reachable_ids: set[str],
+    ) -> list[tuple[str, str]]:
+        return []
+
     def get_ids_with_no_assertion_for(self, attribute: str) -> set[str]:
         return set()
 

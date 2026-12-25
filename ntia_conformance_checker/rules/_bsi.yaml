@@ -76,6 +76,33 @@ rules:
 
   # ---- Required data fields for each component (§5.2.2 Table 3) --------
 
+  # Table 3 "Component creator": the e-mail address, or a URL "if no email address is
+  # available"; Table 9: a `Person` or an `Organization` in `originatedBy` with an
+  # `externalIdentifier` of type `email` or `other`. `urlScheme` counts too, as
+  # Table 8 has it for the creator of the SBOM; `securityOther` as in `BSIChecker`.
+  - number: 1
+    slug: bsi-component-creator-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: e-mail address or URL of the component creator
+    competency_question: Component Creators
+    warning: An SBOM component must have the e-mail address or a URL of its creator.
+    probe:
+      name: require_property
+      params:
+        kind: component
+        properties:
+          - originatedBy@Person.externalIdentifier/email
+          - originatedBy@Person.externalIdentifier/urlScheme
+          - originatedBy@Person.externalIdentifier/other
+          - originatedBy@Person.externalIdentifier/securityOther
+          - originatedBy@Organization.externalIdentifier/email
+          - originatedBy@Organization.externalIdentifier/urlScheme
+          - originatedBy@Organization.externalIdentifier/other
+          - originatedBy@Organization.externalIdentifier/securityOther
+        value_forms: { email: email, urlScheme: url, other: url, securityOther: url }
+
   # Table 3 "Component name"; SPDX 3.0.1 Core/Properties/name. "If no name is
   # assigned this MUST be the actual filename", in the same property.
   - number: 2
@@ -107,6 +134,27 @@ rules:
       name: require_component_attribute
       params: { attribute: version }
     json_key: componentVersions
+
+  # Table 3 "Dependencies on other components": "the completeness of this enumeration
+  # MUST be clearly indicated"; Table 9: `contains` or `dependsOn` with a
+  # `completeness`, of which `noAssertion` is one. Each such relationship is part of
+  # the enumeration, so each needs it. What is at the other end is not checked.
+  - number: 5
+    slug: bsi-component-dependency-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: dependencies on other components, with their completeness
+    competency_question: Dependency Completeness
+    warning: >-
+      An SBOM component must have an enumeration of the components that it depends on
+      or contains, and must state its completeness.
+    probe:
+      name: require_relationship_statement
+      params:
+        kind: component
+        relationships: [contains, dependsOn]
+        has: [completeness]
 
   # Table 3 "Distribution licences"; Table 9: `hasConcludedLicense` to a
   # `simplelicensing_LicenseExpression`. A licence text "MUST NOT be used as a
@@ -215,6 +263,25 @@ rules:
         target: { types: [simplelicensing_LicenseExpression] }
 
   # ---- Optional data fields for each component (§5.2.5 Table 6, §3.2.5) --
+
+  # Table 6 "Effective licence"; Table 12: a relationship of type `other` with the
+  # `comment` "hasEffectiveLicense". Its other end, a
+  # `simplelicensing_LicenseExpression`, is not checked.
+  - number: 15
+    slug: bsi-component-effective-license
+    spec_category: component-data-field
+    spec_clause_number: "5.2.5"
+    spec_clause_name: Optional data fields for each component
+    element_description: effective licence
+    competency_question: Effective Licenses (Optional)
+    warning: An SBOM component may have its effective licence.
+    provision: permission
+    probe:
+      name: require_relationship_statement
+      params:
+        kind: component
+        relationships: [other]
+        relationship_has: [comment=hasEffectiveLicense]
 
   # Table 6 "Hash value of the source code of the component"; Table 12: a `sha512`
   # `Hash` in `verifiedUsing` of the artifact of purpose `source`.

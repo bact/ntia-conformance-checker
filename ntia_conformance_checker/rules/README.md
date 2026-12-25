@@ -27,6 +27,7 @@ type or relationship type is an error when the file is loaded.
 | `require_document_attribute` | the document has the element `attribute`; for `author`, `agent_types` (optional) says which authors count (see below) |
 | `require_property` | every component of `kind` has at least one of `properties`, itself or on an element that it has a relationship in `via` (optional) to; blank and no-assertion values do not count |
 | `require_relationship` | every component of `kind` is the `from` end, or the `to` end with `direction: to`, of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `relationship_has` and `target` (optional) say what the relationship and the other end must be |
+| `require_relationship_statement` | every component of `kind` is the `from` end of at least one of `relationships`, whatever is at the other end; every one of these relationships must have one of `has` (optional) |
 | `require_document_property` | the document, or every `Bom` (such as an `Sbom`) that is a root of it, has at least one of `properties`, itself or in its creation information; a root that the SBOM does not define is skipped |
 | `require_spec_version` | the `specVersion` of the document is `minimum` or higher, such as `"3.0.1"`; only the three numbers are compared, so `3.1.0-dev` is higher |
 | `require_any` | every component, or the document, passes at least one of `probes`; if they are about several kinds, every component of one of the kinds |
@@ -52,10 +53,10 @@ These read SPDX 2 only, so a rule needs an
 | `tool_name` | a creator is a `Tool` with a name (§6.8 "Creator field") |
 | `tool_version` | the name of such a `Tool` has a hyphen followed by a version like `1.0` or `v1.0`, or, at the end, by `10` or a commit hash, as in `Tool: toolidentifier-version` |
 
-`require_property`, `require_relationship`, `require_document_property` and
-`require_spec_version` read SPDX 3 only, so the spec must set
-`sbom_specs: [spdx3]`; on SPDX 2 its rules are then `not-applicable`. A rule of
-another spec can have them in an
+`require_property`, `require_relationship`, `require_relationship_statement`,
+`require_document_property` and `require_spec_version` read SPDX 3 only, so the
+spec must set `sbom_specs: [spdx3]`; on SPDX 2 its rules are then
+`not-applicable`. A rule of another spec can have them in an
 [override for `spdx3`](#overrides-for-an-sbom-specification), or as its `probe` if
 it has an override for `spdx2` or [`not_checked_on: [spdx2]`](#not-checked-on-an-sbom-specification).
 Anything else is an error when the file is loaded. Properties and relationship types
@@ -72,8 +73,12 @@ A property can be `name/value`, to ask for one value of a vocabulary:
   them counts if the rule asks for it.
 - A no-assertion value cannot be asked for, as it does not count.
 
+It can be `name=text`, to ask for one text, such as `comment=reviewed`: a value of
+the property is exactly this text. The property must have strings as values, not
+objects or entries of a vocabulary, and the text cannot be blank or `NOASSERTION`.
+
 It can also be a path, `a.b`, to ask for a property of the value of another. A
-path can have any length and end in `/value`:
+path can have any length and end in `/value` or `=text`:
 
 - `originatedBy.externalIdentifier/email`, `suppliedBy.name`: a property of the
   agent. `createdBy.name` and `createdUsing.name` do this for the document.
@@ -104,8 +109,31 @@ imported, or a listed license given only by its IRI, does not count.
 `name@!Type` is the opposite: it leaves out the values that the SBOM defines as
 of the type or of a subclass, such as `createdBy@!SoftwareAgent`. An imported
 element counts, as nothing says that it is of the type.
-`name@Type/value` is an error: the values of a vocabulary are not objects, and
-`externalIdentifier` and `externalRef` have values of only one type.
+`name@Type/value` and `name@Type=text` are errors: the entries of a vocabulary and
+texts are not objects, and `externalIdentifier` and `externalRef` have values of
+only one type.
+
+`value_forms`, a param of `require_property` and `require_document_property`, says
+what form the text of an external identifier or reference must have, by its type:
+
+```yaml
+probe:
+  name: require_property
+  params:
+    kind: component
+    properties:
+      - originatedBy.externalIdentifier/email
+      - originatedBy.externalIdentifier/urlScheme
+    value_forms: { email: email, urlScheme: url }
+```
+
+| Form | The identifier, or a locator of the reference |
+| --- | --- |
+| `email` | has an `@` |
+| `url` | starts with `http://` or `https://` |
+
+Each type must be one that `properties` asks for, as `externalIdentifier/type` or
+`externalRef/type`. Types that are not listed can have any text that counts.
 
 A name that every element, relationship or creation information has is an error,
 also at the end of a path, as asking for it checks nothing: `spdxId`, `type`,
@@ -153,6 +181,24 @@ probe:
       relationship:
         relationships: [contains]
         target: { types: [software_File], has: [contentType] }
+```
+
+`require_relationship_statement` is about what the component states, not about the
+other end of the relationship, which can be anything: `NoAssertionElement`, an
+element that the SBOM does not define, or the component itself.
+
+| Key | Effect |
+| --- | --- |
+| `relationships` | the types that count |
+| `relationship_has` (optional) | as in `require_relationship`: only a relationship with at least one of these properties counts |
+| `has` (optional) | every relationship of the component that counts must have at least one of these properties, given by name only; "no assertion", such as a `completeness` of `noAssertion`, is a value here |
+
+For example, a component states its dependencies, and how complete each statement is:
+
+```yaml
+probe:
+  name: require_relationship_statement
+  params: { kind: component, relationships: [contains, dependsOn], has: [completeness] }
 ```
 
 `require_any` takes at least two probes, but not another `require_any`:

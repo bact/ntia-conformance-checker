@@ -15,7 +15,8 @@ Property, relationship and type names are those of SPDX 3.0.1 JSON, and are
 checked against the model bindings when a spec is loaded. A property can be
 ``name/value``, to ask for one value of a vocabulary: that of the property, such
 as ``software_primaryPurpose/container``, or the type of an external reference or
-identifier, such as ``externalRef/securityPolicy``. It can also be a path of any
+identifier, such as ``externalRef/securityPolicy``; or ``name=text``, to ask for
+one text, such as ``comment=reviewed``. It can also be a path of any
 length, ``a.b``, to ask for a property of the value of another, such as
 ``suppliedBy.name`` or ``externalIdentifier.issuingAuthority``. ``name@Type``, for
 any property of a path, asks for a value of that type or of a subclass, such as
@@ -35,12 +36,15 @@ from ..model import ElementPattern, Finding, RelationshipPattern
 from ..spdx3_utils import (
     SPDX3_KIND_CLASSES,
     SPDX3_RELATIONSHIP_TYPES,
+    SPDX3_TYPED_PROPERTIES,
+    SPDX3_VALUE_FORMS,
     check_spdx3_not_types,
     get_spdx3_concrete_classes,
     get_spdx3_element_types,
     get_spdx3_property_names,
     get_spdx3_range_classes,
     get_spdx3_vocabulary,
+    spdx3_property_takes_text,
     split_spdx3_path_segment,
 )
 from ._registry import CheckerProtocol, probe
@@ -153,9 +157,10 @@ def _check_names(
 
 def _check_properties(params: Mapping[str, object], key: str, classes: Classes) -> None:
     """
-    Check a param that lists SPDX 3 properties: ``name``, ``name/value`` or a
-    path, such as ``originatedBy.externalIdentifier/email``; ``name@Type`` for
-    a property whose value must be of a type, ``name@!Type`` if it must not.
+    Check a param that lists SPDX 3 properties: ``name``, ``name/value``,
+    ``name=text`` or a path, such as ``originatedBy.externalIdentifier/email``;
+    ``name@Type`` for a property whose value must be of a type, ``name@!Type`` if
+    it must not.
 
     Args:
         params: The params of a rule's probe.
@@ -165,12 +170,12 @@ def _check_properties(params: Mapping[str, object], key: str, classes: Classes) 
     Raises:
         ValueError: If no class has one of the properties, it is in
             ``_ALWAYS_PRESENT``, a property before a dot does not have objects
-            as values, or a value or a type cannot be asked for.
+            as values, or a value, a text or a type cannot be asked for.
     """
     for entry in _check_list(params, key):
         if not isinstance(entry, str):
             raise ValueError(f"{key} has unknown SPDX 3 names: {[entry]!r}")
-        path, slash, value = entry.partition("/")
+        path, slash, value = entry.partition("=")[0].partition("/")
         *heads, last = path.split(".")
         where = f"{key} has {entry!r}"
         owners = classes
@@ -194,6 +199,7 @@ def _check_properties(params: Mapping[str, object], key: str, classes: Classes) 
             _check_range(where, last, owners)
         if slash:
             _check_value(where, name, value, owners)
+        _check_text(key, entry, owners)
 
 
 def _check_has_all(params: Mapping[str, object], classes: Classes) -> None:
@@ -300,6 +306,92 @@ def _check_value(where: str, name: str, value: str, classes: Classes) -> None:
         raise ValueError(f"{where}; the value must be one of {sorted(allowed)!r}")
     if value.lower().startswith("noassertion"):
         raise ValueError(f"{where}, but a no-assertion value does not count")
+
+
+def _check_text(key: str, entry: str, classes: Classes) -> None:
+    """
+    Check the text in ``name=text``, if a property has one.
+
+    Args:
+        key: The param that names the property.
+        entry: The property.
+        classes: Classes that can have the last property of its path; not
+            abstract.
+
+    Raises:
+        ValueError: If the text is blank or ``NOASSERTION``, which does not
+            count, or cannot be the value of the property, or a type or value is
+            asked for too.
+    """
+    path, equals, text = entry.partition("=")
+    if not equals:
+        return
+    where, name = f"{key} has {entry!r}", path.split(".")[-1]
+    if "@" in name or "/" in path:
+        raise ValueError(f"{where}, but only a property name can take a text")
+    if not text.strip() or text.strip().upper() == "NOASSERTION":
+        raise ValueError(f"{where}, but a blank or no-assertion text does not count")
+    if not any(spdx3_property_takes_text(cls, name, text) for cls in classes):
+        raise ValueError(f"{where}, but {name!r} cannot have this text")
+
+
+def _check_value_forms(params: Mapping[str, object]) -> None:
+    """
+    Check the ``value_forms`` param, after ``properties``.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If it is not a mapping of at least one type of external
+            identifier or reference that ``properties`` asks for, each to a key
+            of ``SPDX3_VALUE_FORMS``.
+    """
+    forms = params.get("value_forms")
+    if forms is None:
+        return
+    if not isinstance(forms, Mapping) or not forms:
+        raise ValueError(f"value_forms must be a non-empty mapping; got {forms!r}")
+    asked = {_type_asked(str(entry)) for entry in _check_list(params, "properties")}
+    for type_, form in forms.items():
+        if not type_ or type_ not in asked:
+            raise ValueError(
+                f"value_forms has {type_!r}, but properties asks for no external "
+                f"identifier or reference of this type"
+            )
+        if not isinstance(form, str) or form not in SPDX3_VALUE_FORMS:
+            raise ValueError(
+                f"value_forms has {form!r}; use one of {sorted(SPDX3_VALUE_FORMS)!r}"
+            )
+
+
+def _type_asked(entry: str) -> str:
+    """Get the type of external identifier or reference that an entry of
+    ``properties`` asks for; empty if it asks for none."""
+    path, _, value = entry.partition("/")
+    is_typed = "=" not in path and path.split(".")[-1] in SPDX3_TYPED_PROPERTIES
+    return value if is_typed else ""
+
+
+def _with_forms(
+    properties: list[str], value_forms: Mapping[str, str] | None
+) -> list[str]:
+    """
+    Add the forms of ``value_forms`` to the properties that they are about.
+
+    Args:
+        properties: The ``properties`` of a probe.
+        value_forms: Its ``value_forms``.
+
+    Returns:
+        list[str]: The properties, ``name/value~form`` in place of ``name/value``
+            if the type has a form.
+    """
+    forms = value_forms or {}
+    return [
+        f"{entry}~{forms[_type_asked(entry)]}" if _type_asked(entry) in forms else entry
+        for entry in properties
+    ]
 
 
 def _check_keys(pattern: object, allowed: frozenset[str]) -> Mapping[str, object]:
@@ -443,11 +535,12 @@ def _check_property_params(params: Mapping[str, object]) -> None:
 
     Raises:
         ValueError: If ``kind`` is unknown, the classes of the kind do not have
-            one of ``properties`` or it cannot have the value, or a ``via`` is
-            not a relationship type.
+            one of ``properties`` or it cannot have the value, a ``via`` is not
+            a relationship type, or ``value_forms`` is not valid.
     """
     classes = SPDX3_KIND_CLASSES[_check_kind(params)]
     _check_properties(params, "properties", classes)
+    _check_value_forms(params)
     if params.get("via") is not None:
         _check_names(params, "via", SPDX3_RELATIONSHIP_TYPES)
 
@@ -468,6 +561,29 @@ def _check_relationship_params(params: Mapping[str, object]) -> None:
     _check_relationship_pattern(pattern)
 
 
+def _check_statement_params(params: Mapping[str, object]) -> None:
+    """
+    Check the params of :func:`require_relationship_statement`.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If ``kind`` is unknown, ``relationships`` or
+            ``relationship_has`` is not valid as in :func:`require_relationship`,
+            or ``has`` is not a list of names of properties that a relationship
+            can have, other than those in ``_ALWAYS_PRESENT``.
+    """
+    _check_kind(params)
+    _check_relationship_pattern(
+        {key: params.get(key) for key in ("relationships", "relationship_has")}
+    )
+    if params.get("has") is not None:
+        classes = get_spdx3_concrete_classes(spdx3.Relationship)
+        names = get_spdx3_property_names(*classes) - _ALWAYS_PRESENT
+        _check_names(params, "has", names)
+
+
 def _check_document_params(params: Mapping[str, object]) -> None:
     """
     Check the params of :func:`require_document_property`.
@@ -478,9 +594,10 @@ def _check_document_params(params: Mapping[str, object]) -> None:
     Raises:
         ValueError: If neither SPDX 3.0.1 Core/Classes/SpdxDocument nor
             Core/Classes/CreationInfo has one of ``properties`` or it cannot
-            have the value.
+            have the value, or ``value_forms`` is not valid.
     """
     _check_properties(params, "properties", (spdx3.SpdxDocument, spdx3.CreationInfo))
+    _check_value_forms(params)
 
 
 def _check_version_params(params: Mapping[str, object]) -> None:
@@ -514,6 +631,7 @@ def require_property(
     kind: str,
     properties: list[str],
     via: list[str] | None = None,
+    value_forms: dict[str, str] | None = None,
 ) -> Iterable[Finding]:
     """Require every component of ``kind`` to have one of ``properties``.
 
@@ -530,7 +648,8 @@ def require_property(
     With ``name/value``, only that value counts: an entry of the vocabulary of
     the property, or an external reference (with a locator) or identifier of
     that type. An external identifier of any type counts if its type is asked
-    for, e.g. ``externalIdentifier/cve``.
+    for, e.g. ``externalIdentifier/cve``. With ``name=text``, only that text
+    counts, e.g. ``comment=reviewed``.
 
     With a path ``a.b``, one value of ``a`` that has ``b`` is enough. The value
     must be defined in the document, not imported, and if it is not an element
@@ -561,12 +680,18 @@ def require_property(
         via: SPDX 3 relationship types, e.g. ``["hasDistributionArtifact"]``;
             a property of an element that the component has such a relationship
             to also counts.
+        value_forms: the form that an external identifier or reference must
+            have, by its type, e.g. ``{"email": "email", "urlScheme": "url"}``;
+            each type is one that ``properties`` asks for. A key of
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_VALUE_FORMS`:
+            ``email`` (it has an ``@``) or ``url`` (it starts with ``http://`` or
+            ``https://``).
 
     Yields:
         Finding: One for each component that has none of the properties.
     """
     for name, spdx_id in checker.components_without_property(
-        kind, properties, via or ()
+        kind, _with_forms(properties, value_forms), via or ()
     ):
         yield Finding(component_id=spdx_id, component_name=name)
 
@@ -652,9 +777,55 @@ def require_relationship(  # pylint: disable=too-many-arguments
         yield Finding(component_id=spdx_id, component_name=name)
 
 
+@probe(
+    "require_relationship_statement", validate=_check_statement_params, spdx3_only=True
+)
+def require_relationship_statement(
+    checker: CheckerProtocol,
+    *,
+    kind: str,
+    relationships: list[str],
+    relationship_has: list[str] | None = None,
+    has: list[str] | None = None,
+) -> Iterable[Finding]:
+    """Require every component of ``kind`` to state one of ``relationships``.
+
+    This is about what the relationships say, not about their other end, which can
+    be anything, also ``NoAssertionElement`` or an element that the document does
+    not define; use :func:`require_relationship` to ask for another element.
+
+    Args:
+        checker: the running checker instance.
+        kind: a key of
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`; the
+            component is the ``from`` end.
+        relationships: SPDX 3 relationship types, e.g. ``["dependsOn"]``.
+        relationship_has: as in :func:`require_relationship`; a relationship
+            without any of these properties does not count.
+        has: names of properties, e.g. ``["completeness"]``. Every relationship
+            of the component that counts must have one of them; "no assertion",
+            such as a ``completeness`` of ``noAssertion``, is a value here.
+
+    Yields:
+        Finding: One for each component that has no such relationship, or has one
+            without any of the properties in ``has``.
+    """
+    pattern = RelationshipPattern(
+        relationships=tuple(relationships),
+        relationship_has=tuple(relationship_has or ()),
+    )
+    for name, spdx_id in checker.components_without_relationship_statement(
+        kind, pattern, has or ()
+    ):
+        yield Finding(component_id=spdx_id, component_name=name)
+
+
 @probe("require_document_property", validate=_check_document_params, spdx3_only=True)
 def require_document_property(
-    checker: CheckerProtocol, *, properties: list[str]
+    checker: CheckerProtocol,
+    *,
+    properties: list[str],
+    value_forms: dict[str, str] | None = None,
 ) -> Iterable[Finding]:
     """Require the SBOM or its creation information to have a property.
 
@@ -667,11 +838,12 @@ def require_document_property(
             ``name/value``, e.g. ``["profileConformance/ai"]``, or a path, e.g.
             ``["createdBy.name"]`` or ``["createdBy@Organization.name"]``. A
             ``dataLicense`` counts as in :func:`require_relationship`.
+        value_forms: as in :func:`require_property`.
 
     Yields:
         Finding: One for the document if that is not so.
     """
-    if not checker.document_declares(properties):
+    if not checker.document_declares(_with_forms(properties, value_forms)):
         yield Finding(component_id="document")
 
 
