@@ -27,11 +27,13 @@ from .probes import check_params, lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
 from .rule_results import (
-    JSON_KEY_ELEMENTS,
+    ROOT_KINDS,
     element_id_of,
     no_system_note,
     roll_up_result,
+    root_of_another_kind_note,
     rule_relations,
+    unread_json_keys,
 )
 from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule, check_kinds
 from .spec_probes import probe_problem
@@ -44,9 +46,6 @@ _NOT_EVALUATED = Finding(
     component_id="document",
     note="No component is reachable from the SBOM root, so none was evaluated.",
 )
-
-# Kinds of component that a system can be as well, as the reports name them.
-_ROOT_KINDS = {"ai_model": "an AI model", "dataset": "a dataset"}
 
 
 # pylint: disable=too-many-instance-attributes
@@ -118,9 +117,9 @@ class RuleBasedChecker(BaseChecker):
         # also an empty one.
         baseline = self.MIN_ELEMENTS
         if baseline is BaseChecker.MIN_ELEMENTS:
-            baseline = self._min_elements(0)
+            baseline = self._min_elements(0, sbom_spec)
         self.MIN_ELEMENTS = list(  # pylint: disable=invalid-name
-            dict.fromkeys([*baseline, *self._min_elements(1)])
+            dict.fromkeys([*baseline, *self._min_elements(1, sbom_spec)])
         )
 
         super().__init__(
@@ -229,8 +228,7 @@ class RuleBasedChecker(BaseChecker):
         models = self.system_judged_by_model
         report = super().output_json()
         if not self._HAS_ALL_JSON_KEYS:
-            read = {element_id_of(rule) for rule in self._spec.active_rules()}
-            left_out = {k for k, e in JSON_KEY_ELEMENTS.items() if e not in read}
+            left_out = unread_json_keys(self._spec, self.sbom_spec)
             for key in {"isNtiaConformant", *left_out}:
                 del report[key]
         return {
@@ -435,7 +433,7 @@ class RuleBasedChecker(BaseChecker):
         if not covered or not self._no_requirement_checked():
             return
         rules = self._spec.blocking_rules(self._maturity)
-        rules = tuple(r for r in rules if self.sbom_spec not in r.not_checked_on)
+        rules = tuple(r for r in rules if self._spec.is_checked_on(r, self.sbom_spec))
         kinds = sorted({k for rule in rules for k in self._spec.component_kinds(rule)})
         text = (
             f"No requirement of {self._spec.id!r} applies to this SBOM: it has "
@@ -486,7 +484,7 @@ class RuleBasedChecker(BaseChecker):
         Find the roots that rules about the system read as another kind too.
 
         Returns:
-            list[tuple[str, str, str]]: Kind (a key of ``_ROOT_KINDS``), name
+            list[tuple[str, str, str]]: Kind (a key of ``ROOT_KINDS``), name
                 and SPDX ID of each system of that kind, sorted; empty if
                 no rule about the system was evaluated.
         """
@@ -500,7 +498,7 @@ class RuleBasedChecker(BaseChecker):
         systems = set(self.adapter.get_components_of_kind("system", reachable))
         return sorted(
             (kind, *entry)
-            for kind in _ROOT_KINDS
+            for kind in ROOT_KINDS
             for entry in self.adapter.get_components_of_kind(kind, reachable)
             if entry in systems
         )
@@ -520,7 +518,9 @@ class RuleBasedChecker(BaseChecker):
         rules = [
             rule
             for rule in self._spec.active_rules(self._maturity)
-            if rule.probe and "system" in rule.probe.component_kinds
+            if rule.probe
+            and "system" in rule.probe.component_kinds
+            and self._spec.is_checked_on(rule, self.sbom_spec)
         ]
         if not rules or self.has_components("system"):
             return
@@ -558,11 +558,7 @@ class RuleBasedChecker(BaseChecker):
         for kind, name, spdx_id in self._other_kind_roots:
             self._conformance_messages.append(
                 ValidationMessage(
-                    f"Advisory: {name or spdx_id!r}, a root of the SBOM, is read "
-                    f"as {_ROOT_KINDS[kind]}. This tool reads it as the system "
-                    "as well, so the rules about the system were evaluated on it "
-                    f"too: {elements}. This is the reading of this tool; it is "
-                    "not taken from the standard.",
+                    root_of_another_kind_note(kind, name or spdx_id, elements),
                     ValidationContext(spdx_id=spdx_id),
                 )
             )
@@ -687,18 +683,21 @@ class RuleBasedChecker(BaseChecker):
             )
         )
 
-    def _min_elements(self, lowest: int) -> list[str]:
+    def _min_elements(self, lowest: int, sbom_spec: str) -> list[str]:
         """
         Get the ``MIN_ELEMENTS`` names of the evaluated component rules.
 
         Args:
             lowest: The lowest maturity level of the rules to include.
+            sbom_spec: The SBOM specification that they are checked on.
 
         Returns:
             list[str]: The names, in spec order.
         """
         return self._element_names(
-            rule for rule in self._counted_rules() if rule.maturity >= lowest
+            rule
+            for rule in self._counted_rules()
+            if rule.maturity >= lowest and self._spec.is_checked_on(rule, sbom_spec)
         )
 
     def _element_names(self, rules: Iterable[SpecRule]) -> list[str]:

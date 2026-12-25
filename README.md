@@ -247,7 +247,11 @@ does not cover. The support is partial, and for SPDX 3 only:
   requirement follows the [BOM vocabulary][bom-g7ai].
 - Checked: 37 of the 50 elements, and 17 of their 33 parts, as the presence of
   the SPDX 3.0.1 property or relationship that states the element. The values
-  are not judged.
+  are not judged, except that, as for `cisa2026`, a hash needs a cryptographic
+  algorithm and a value in hexadecimal or base64, a package URL needs `pkg:`, a type
+  and a name, and `NOASSERTION` and `NONE` are no identifier.
+- The author, timestamp, format version and tool are those of the document, or of
+  every `Bom` (such as an `Sbom`) that is a root of it.
 - An SBOM author or a producer must be an agent as for `ntia` above: one that the
   SBOM defines, with a name, or one that it imports, with an advisory message. For
   the author, a `SoftwareAgent` does not count.
@@ -266,9 +270,8 @@ not checked, which an advisory says too. This is the reading of this tool: the
 source does not say which SPDX class an AI system is, nor how an SBOM of a model
 or a dataset alone is judged.
 
-As for `cisa2026`, a hash needs a cryptographic algorithm and a value in hexadecimal
-or base64, and the JSON report has no lists of components without
-an element; see `ruleResults`.
+The JSON report has no `isNtiaConformant` and no lists of components without an
+element. See `ruleResults`.
 
 See [what is checked for each element](ntia_conformance_checker/rules/g7ai.md).
 
@@ -386,11 +389,12 @@ sbomcheck sbom.spdx --output json
 With `--output-file`, the JSON is
 [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical.
 
-For `ntia`, `fsct3` and `cisa2026`, `ruleResults` in the JSON lists every rule of
+For `ntia`, `fsct3`, `cisa2026` and `g7ai`, `ruleResults` in the JSON lists every rule of
 the standard with its outcome: `present`, `missing` (with what is missing),
 `not-applicable` (the standard does not cover the SBOM's specification),
 `out-of-scope` (the rule is above the maturity level) or `not-checked` (the
-tool has no check for the rule, on any SBOM or on the SBOM's specification). A
+tool has no check for the rule, on any SBOM or on the SBOM's specification, or the rule
+is about the system and every root package is a dataset). A
 checked rule is `missing` if the SBOM cannot be parsed or has no component to
 check.
 

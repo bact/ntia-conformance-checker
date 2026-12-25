@@ -80,7 +80,8 @@ and this project adheres to [Semantic Versioning][semver].
   as the presence of the SPDX 3.0.1 property or relationship that states them,
   for the SBOM, the system, and each AI model and dataset; the security policy
   and the vulnerability reference can be those of the system or of the models.
-  Values are not judged. An author or producer that is only an imported agent
+  Values are not judged, but a hash, a package URL and an identifier must be able to
+  be one, as for `cisa2026`. An author or producer that is only an imported agent
   passes, with an advisory message; a `SoftwareAgent` is not an author. Not
   checked: SBOM version, data format name, author signature and tool version;
   system data flow, data usage and input/output properties; model input-output
@@ -132,10 +133,9 @@ and this project adheres to [Semantic Versioning][semver].
 - An SPDX 3 file can state the author, time, format version and tool of its SBOMs
   in the document, as before, or in every `Bom` (such as an `Sbom`) that is a root of
   it. So an SBOM whose document does not name an author that counts, such as one
-  with an undefined author or, for `fsct3` and `cisa2026`, only a `SoftwareAgent`,
+  with an undefined author or, except for `ntia`, only a `SoftwareAgent`,
   now has an author if every SBOM in it names one. This can only make an SBOM pass
-  that failed before. It applies to `ntia`, `fsct3` and `cisa2026`; `bsi` does not
-  change ([#NNN])
+  that failed before. It applies to every standard but `bsi` ([#NNN])
 - **An SPDX 2 SBOM that names only a tool as its creator no longer passes `ntia`
   or `fsct3`.** Add a creator that is a `Person` or an `Organization`, with a name
   that is not blank or `NOASSERTION`, such as `Creator: Organization: Example`

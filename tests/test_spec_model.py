@@ -437,6 +437,12 @@ _BAD_SUB_RULES = {
     ),
     "another number": (_roll_up(_SUB.replace("number: 1", "number: 2")), "number of"),
     "no sub-rules": (_roll_up(""), "needs a sub-rule"),
+    "roll-up not checked on a specification": (
+        _roll_up(_SUB).replace(
+            "aggregation: any-of", "aggregation: any-of\n    not_checked_on: [spdx2]"
+        ),
+        "set it on its sub-rules",
+    ),
     "self-only without probe": (
         _roll_up(_SUB).replace("any-of", "self-only"),
         "has no probe",

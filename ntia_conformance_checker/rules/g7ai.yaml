@@ -158,7 +158,7 @@ rules:
     provision: requirement
     status: catalogue-only
 
-  # Row: specVersion of the CreationInfo of the document.
+  # Row: specVersion of the CreationInfo of the document, or of every root Bom.
   - number: 4
     slug: g7ai-sbom-data-format-version-missing
     spec_category: metadata
@@ -230,7 +230,7 @@ rules:
       name: require_document_attribute
       params: { attribute: sbom_type }
 
-  # Row: created of the CreationInfo of the document.
+  # Row: created of the CreationInfo of the document, or of every root Bom.
   - number: 9
     slug: g7ai-sbom-timestamp-missing
     spec_category: metadata

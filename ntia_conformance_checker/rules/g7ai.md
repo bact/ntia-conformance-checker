@@ -82,7 +82,8 @@ no rule.
 - `no: no probe`: no probe reads the row.
 - `no: no checked sub-rule`: a roll-up whose sub-rules are all not checked.
 
-What is read: `MD` rules from the document, and `MD-010` from the system; `SLP`
+What is read: `MD` rules from the document, or from every `Bom` (such as an `Sbom`)
+that is a root of it, and `MD-010` from the system; `SLP`
 rules from the system, each `software_Package` that is a root of the SBOM and not
 a `dataset_DatasetPackage` (`kinds` of the rule file); `MDL`
 rules from each model, an `ai_AIPackage` except one whose purposes include
@@ -145,15 +146,15 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
 
 | Rule | Element | Provision | Checked | SPDX 3.0.1 evidence |
 | --- | --- | --- | --- | --- |
-| `MD-001` | SBOM author | requirement | yes | an agent with a `name`, not a `SoftwareAgent`, or an imported one, in `createdBy` of the document |
+| `MD-001` | SBOM author | requirement | yes | an agent with a `name`, not a `SoftwareAgent`, or an imported one, in `createdBy` of the document, or of every root `Bom` |
 | `MD-002` | SBOM version | requirement | no: informative | no property for the version of an SBOM |
 | `MD-003` | SBOM data format name | requirement | no: gap | no property for the name of the format |
-| `MD-004` | SBOM data format version | requirement | yes | `specVersion` of the document |
+| `MD-004` | SBOM data format version | requirement | yes | `specVersion` of the document, or of every root `Bom` |
 | `MD-005` | SBOM author signature | requirement | no: gap | no property for a signature |
-| `MD-006` | SBOM tool name | requirement | yes | `name` of a tool in `createdUsing` of the document |
+| `MD-006` | SBOM tool name | requirement | yes | `name` of a tool in `createdUsing` of the document, or of every root `Bom` |
 | `MD-007` | SBOM tool version | requirement | no: no probe | `software_packageVersion` of a package that the tool in `createdUsing` is `packagedBy` |
 | `MD-008` | SBOM generation context | requirement | yes | `software_sbomType` of each `software_Sbom` root |
-| `MD-009` | SBOM timestamp | requirement | yes | `created` of the document |
+| `MD-009` | SBOM timestamp | requirement | yes | `created` of the document, or of every root `Bom` |
 | `MD-010` | SBOM dependency relationship | requirement | yes | the system `dependsOn` or is `descendantOf` an element, or `contains` a package |
 | `SLP-001` | System name | requirement | yes | `name` |
 | `SLP-002` | System components | requirement | yes | the system `contains` a package, or `hasOptionalComponent` |
@@ -233,9 +234,13 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
 
 ## What a check does not show
 
-- A check looks for a property or a relationship. It does not judge the value,
-  nor the advice of the source on values, such as full names, approved hash
-  algorithms or valid timestamps.
+- A check looks for a property or a relationship. It does not judge the advice of
+  the source on values, such as full names, approved hash algorithms or valid
+  timestamps. Of the value it asks only that it can be what it should be (`MDL-002`,
+  `MDL-007`, `MDL-008`, `DP-004`, `DP-005`): a hash has a hexadecimal or base64 value
+  and a cryptographic algorithm (not `adler32`, `crystalsDilithium`, `crystalsKyber`
+  or `falcon`), a package URL has `pkg:`, a type and a name, and `NOASSERTION` and
+  `NONE` identify nothing.
 - `MD-004` and `MD-009` pass on every valid SPDX 3 document: `specVersion` and
   `created` are mandatory (SPDX 3.0.1 Core/Classes/CreationInfo).
 - `ai_typeOfModel` passes both `MDL-009.1` and `MDL-011.1`.

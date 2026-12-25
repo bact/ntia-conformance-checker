@@ -55,10 +55,9 @@ These read SPDX 2 only, so a rule needs an
 SPDX 3 only, so the spec must set `sbom_specs: [spdx3]`; on SPDX 2 its rules are
 then `not-applicable`. A rule of another spec can have them in an
 [override for `spdx3`](#overrides-for-an-sbom-specification), or as its `probe` if
-it has an override for `spdx2`. Anything else is an error when the file is loaded.
-Properties and
-relationship types are named as in SPDX 3.0.1 JSON, such as `ai_typeOfModel`
-and `trainedOn`.
+it has an override for `spdx2` or [`not_checked_on: [spdx2]`](#not-checked-on-an-sbom-specification).
+Anything else is an error when the file is loaded. Properties and relationship types
+are named as in SPDX 3.0.1 JSON, such as `ai_typeOfModel` and `trainedOn`.
 
 A property can be `name/value`, to ask for one value of a vocabulary:
 
@@ -346,7 +345,10 @@ of the element that can be checked:
 ```
 
 On these the rule is `not-checked` and does not affect the verdict. A rule that is
-checked on none has `status: catalogue-only` and no probe instead.
+checked on none has `status: catalogue-only` and no probe instead. A
+[roll-up](#sub-rules) cannot have the key: its sub-rules do, and it is `not-checked`
+if none of them is checked. An element that no rule checks on the specification is
+not listed as missing information.
 
 ## Provisions
 
@@ -399,7 +401,9 @@ spec:
 - Without `kinds`, every root package is the system.
 - If no root is the system, the rules about it are `missing`, and the finding says
   what a system is. So does one advisory in every report, unless the only such
-  rules have a `require_component_attribute` probe. If no component at all is
+  rules have a `require_component_attribute` probe of an attribute that every checker
+  lists, so not `producer`, `software_identifier`, `cryptographic_hash` or
+  `hash_algorithm`. If no component at all is
   reachable from the root, such as when the root is an organization, the reports
   say that instead.
 - But if the SBOM has root packages and every one is of `not_types`, it is about
@@ -419,9 +423,8 @@ an unreachable one. An element that a component is related to, by `via` or a
 `target`, counts as evidence whether or not it is reachable itself.
 
 A system can be an `ai_model` or a `dataset` as well. If rules about the system
-were evaluated, other than with a `require_component_attribute` probe, every report
-then has an advisory that names such a root
-and the elements of these rules, and says that this is the reading of the tool.
+were evaluated, other than those with such a `require_component_attribute` probe,
+every report then has an advisory that names such a root and the elements of these rules, and says that this is the reading of the tool.
 The JSON report and the SARIF run properties list the names of such models in
 `systemJudgedByModel`; the key is absent if there is none.
 

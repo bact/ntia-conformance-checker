@@ -264,8 +264,9 @@ def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
             if not runs_on(ref.name, sbom_spec):
                 return (
                     f"probe {ref.name!r} reads SPDX 3 only, but would run on "
-                    f"{sbom_spec!r}; set sbom_specs to ['spdx3'], or use it in "
-                    f"an override for 'spdx3' only"
+                    f"{sbom_spec!r}; set sbom_specs to ['spdx3'], use it in an "
+                    f"override for 'spdx3' only, or list {sbom_spec!r} in "
+                    f"not_checked_on"
                 )
     return ""
 
