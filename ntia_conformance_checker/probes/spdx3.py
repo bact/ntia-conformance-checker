@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from spdx_python_model.bindings import v3_0_1 as spdx3
 
-from ..model import ElementPattern, Finding, RelationshipPattern
+from ..model import Finding, RelationshipPattern
 from ..spdx3_utils import (
     SPDX3_KIND_CLASSES,
     SPDX3_RELATIONSHIP_TYPES,
@@ -407,30 +407,6 @@ def _check_relationship_pattern(pattern: object, depth: int = 1) -> None:
             raise ValueError(f"target: {err}") from err
 
 
-def _element_pattern(pattern: Mapping[str, Any]) -> ElementPattern:
-    """Make an element pattern from one that :func:`_check_element_pattern` accepts."""
-    nested = pattern.get("relationship")
-    return ElementPattern(
-        types=tuple(pattern.get("types") or ()),
-        not_types=tuple(pattern.get("not_types") or ()),
-        has=tuple(pattern.get("has") or ()),
-        has_all=tuple(pattern.get("has_all") or ()),
-        relationship=_relationship_pattern(nested) if nested else None,
-    )
-
-
-def _relationship_pattern(pattern: Mapping[str, Any]) -> RelationshipPattern:
-    """Make a relationship pattern from one that
-    :func:`_check_relationship_pattern` accepts."""
-    target = pattern.get("target")
-    return RelationshipPattern(
-        relationships=tuple(pattern["relationships"]),
-        direction=pattern.get("direction") or "from",
-        relationship_has=tuple(pattern.get("relationship_has") or ()),
-        target=_element_pattern(target) if target else None,
-    )
-
-
 def _check_property_params(params: Mapping[str, object]) -> None:
     """
     Check the params of :func:`require_property`.
@@ -616,7 +592,7 @@ def require_relationship(  # pylint: disable=too-many-arguments
     Yields:
         Finding: One for each component that is in none of the relationships.
     """
-    pattern = _relationship_pattern(
+    pattern = RelationshipPattern.from_mapping(
         {
             "relationships": relationships,
             "direction": direction,

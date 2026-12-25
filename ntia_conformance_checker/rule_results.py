@@ -14,6 +14,7 @@ from .model import Finding, Outcome, RuleResult
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from .adapters.adapter_interface import SbomAdapter
     from .spec import Aggregation, Spec, SpecKind, SpecRule
 
 # Outcomes of sub-rules that do not count for a roll-up, strongest first.
@@ -178,3 +179,32 @@ def no_system_note(kinds: Iterable[SpecKind]) -> str:
     if defined.not_types:
         note += f", but not of type {' or '.join(defined.not_types)}"
     return f"{note}."
+
+
+def no_component_finding(spec: Spec, adapter: SbomAdapter, kind: str) -> Finding | None:
+    """
+    Explain why no component of a kind was evaluated, if that is a defect.
+
+    Args:
+        spec: The spec.
+        adapter: The adapter of the SBOM.
+        kind: A kind of component that no reachable component has.
+
+    Returns:
+        Finding | None: What is wrong, as an SBOM states a system, and
+            a component must be reachable from the root to be checked. None
+            if every root package is one that the spec does not read as the
+            system, or if the SBOM has no component of the kind and the
+            spec does not require one (:attr:`~.spec.Spec.required_kinds`).
+    """
+    if kind == "system" and adapter.has_only_excluded_roots(kind):
+        return None
+    if kind == "system":
+        note = no_system_note(spec.kinds)
+    elif adapter.get_components_of_kind(kind, reachable_ids=None):
+        note = f"No component of kind {kind!r} is reachable from the SBOM root."
+    elif kind in spec.required_kinds:
+        note = f"The SBOM has no component of kind {kind!r}."
+    else:
+        return None
+    return Finding(component_id="document", note=note)

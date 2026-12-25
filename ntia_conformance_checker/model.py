@@ -25,7 +25,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -118,6 +121,26 @@ class ElementPattern:
     """The element is in such a relationship, with an element that the pattern
     has not come through."""
 
+    @classmethod
+    def from_mapping(cls, pattern: Mapping[str, Any]) -> ElementPattern:
+        """
+        Make a pattern from one of a rule file.
+
+        Args:
+            pattern: The pattern, already checked.
+
+        Returns:
+            ElementPattern: The pattern; a key that it does not have is not tested.
+        """
+        nested = pattern.get("relationship")
+        return cls(
+            types=tuple(pattern.get("types") or ()),
+            not_types=tuple(pattern.get("not_types") or ()),
+            has=tuple(pattern.get("has") or ()),
+            has_all=tuple(pattern.get("has_all") or ()),
+            relationship=RelationshipPattern.from_mapping(nested) if nested else None,
+        )
+
 
 @dataclass(frozen=True, kw_only=True)
 class RelationshipPattern:
@@ -139,6 +162,26 @@ class RelationshipPattern:
     target: ElementPattern | None = None
     """What the element at the other end must be.  ``None``: any element, also
     one that the SBOM imports, or a "none" individual."""
+
+    @classmethod
+    def from_mapping(cls, pattern: Mapping[str, Any]) -> RelationshipPattern:
+        """
+        Make a pattern from one of a rule file.
+
+        Args:
+            pattern: The pattern, already checked.
+
+        Returns:
+            RelationshipPattern: The pattern; a key that it does not have has its
+                default.
+        """
+        target = pattern.get("target")
+        return cls(
+            relationships=tuple(pattern["relationships"]),
+            direction=pattern.get("direction") or "from",
+            relationship_has=tuple(pattern.get("relationship_has") or ()),
+            target=ElementPattern.from_mapping(target) if target else None,
+        )
 
 
 # Canonical element-id vocabulary.  These strings appear verbatim in YAML

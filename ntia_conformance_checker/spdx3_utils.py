@@ -318,6 +318,14 @@ def get_spdx3_vocabulary(cls: type[spdx3.SHACLObject], prop: str) -> frozenset[s
     cls, prop = SPDX3_TYPED_PROPERTIES.get(prop, (cls, prop))
     if prop not in get_spdx3_property_names(cls):
         return frozenset()
+    # mypy takes the __hash__ of the instances for that of the class
+    return _accepted_entries(cls, prop)  # type: ignore[arg-type]
+
+
+@lru_cache(maxsize=None)
+def _accepted_entries(cls: type[spdx3.SHACLObject], prop: str) -> frozenset[str]:
+    """Get the vocabulary entries that a property accepts; empty if it accepts
+    any IRI. See :func:`get_spdx3_vocabulary`."""
     obj = cls()
     if _accepts(obj, prop, "https://example.org/not-an-entry"):
         return frozenset()
