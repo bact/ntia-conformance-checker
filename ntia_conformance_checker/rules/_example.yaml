@@ -82,3 +82,29 @@ rules:
         name: require_document_property
         params: { properties: [createdBy] }
     json_key: authorProvided
+
+  # Rules about one kind of SPDX 3 component: set sbom_specs: [spdx3] above,
+  # and remove the spdx3 override of demo-author-missing, as an override needs
+  # another specification next to its own. See README.md for these probes.
+  # - number: 4
+  #   slug: demo-dataset-size-missing
+  #   spec_category: data-fields
+  #   element_description: dataset size
+  #   competency_question: All dataset sizes provided?
+  #   probe:
+  #     name: require_property
+  #     params: { kind: dataset, properties: [dataset_datasetSize] }
+  #
+  # One value of a vocabulary, a property of a nested object (of one type), the far end of a relationship, and alternatives:
+  #   probe:
+  #     name: require_any
+  #     params:
+  #       probes:
+  #         - name: require_property
+  #           params: { kind: dataset, properties: [externalRef/license, suppliedBy.name, verifiedUsing@Hash.hashValue] }
+  #         - name: require_relationship
+  #           params:
+  #             kind: dataset
+  #             relationships: [descendantOf]
+  #             relationship_has: [completeness]
+  #             target: { types: [dataset_DatasetPackage], has: [name] }

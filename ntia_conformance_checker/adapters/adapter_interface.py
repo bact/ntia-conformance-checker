@@ -197,15 +197,21 @@ class SbomAdapter(ABC):
         kind: str,
         properties: Sequence[str],
         reachable_ids: set[str],
+        via: Sequence[str] = (),
     ) -> list[tuple[str, str]]:
         """
         Retrieve components of a kind that have none of some SPDX 3 properties.
 
         Args:
             kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
-            properties: SPDX 3 property names, or ``name@Type``, for a value of
-                that type.
+            properties: SPDX 3 property names; ``name/value`` for a value of a
+                vocabulary, such as ``software_primaryPurpose/container``;
+                ``a.b`` for a property ``b`` of the value of ``a``, such as
+                ``originatedBy.name``; or ``name@Type``, alone or in a path, for
+                a value of that type, such as ``verifiedUsing@Hash.hashValue``.
             reachable_ids: IDs of the components to check.
+            via: Relationship types; a property of an element that the
+                component has such a relationship to also counts.
 
         Returns:
             list[tuple[str, str]]: (component_name, spdx_id) of each component.
@@ -223,8 +229,10 @@ class SbomAdapter(ABC):
 
         A relationship counts if its other end is another element, which the
         document defines or imports, or a "none" individual, and not a
-        no-assertion value. Only an element that the document defines can match
-        ``pattern.target``.
+        no-assertion value. A component at that end must be reachable if it is
+        the ``from`` end, as what an unreachable component states is ignored;
+        an element that is not a component, such as a Build, need not be. Only
+        an element that the document defines can match ``pattern.target``.
 
         Args:
             kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
@@ -257,7 +265,8 @@ class SbomAdapter(ABC):
 
         Args:
             properties: SPDX 3 properties, as in
-                :meth:`get_components_without_properties`.
+                :meth:`get_components_without_properties`; the first property
+                of a path is read.
             relationships: SPDX 3 relationship types.
 
         Returns:

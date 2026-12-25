@@ -100,6 +100,13 @@ class ElementPattern:
     has: tuple[str, ...] = ()
     """The element has at least one of these properties."""
 
+    has_all: tuple[str, ...] = ()
+    """The element has every one of these properties."""
+
+    relationship: RelationshipPattern | None = None
+    """The element is in such a relationship, with an element that the pattern
+    has not come through."""
+
 
 @dataclass(frozen=True, kw_only=True)
 class RelationshipPattern:
@@ -110,6 +117,13 @@ class RelationshipPattern:
 
     relationships: tuple[str, ...]
     """SPDX 3 relationship types; one of them."""
+
+    direction: str = "from"
+    """The end that the element is: ``from`` or ``to``."""
+
+    relationship_has: tuple[str, ...] = ()
+    """Properties; the relationship itself has at least one, such as
+    ``completeness``.  Empty: not tested."""
 
     target: ElementPattern | None = None
     """What the element at the other end must be.  ``None``: any element, also

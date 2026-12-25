@@ -568,3 +568,22 @@ def test_probe_of_a_rule_that_is_not_active() -> None:
     for rule in spec.rules:
         problem = probe_problem(spec, dataclasses.replace(rule, probe=probe))
         assert bool(problem) is (rule.status == "active")
+
+
+def test_example_of_rules_for_spdx3(tmp_path: Path) -> None:
+    """The commented rule of the example loads if the file is changed as its
+    comment says, with either of its probes."""
+    text = (_RULES_DIR / "_example.yaml").read_text(encoding="utf-8")
+    lines = text.replace("# sbom_specs: [spdx3]", "sbom_specs: [spdx3]").splitlines()
+    first = lines.index("  # - number: 4")
+    rule = [f"  {line[4:]}" for line in lines[first:]]
+    end = next(i for i, line in enumerate(rule) if "One value of a" in line)
+    any_probe = rule[: rule.index("    probe:")] + rule[end + 1 :]
+    with pytest.raises(SpecLoadError, match="the override for 'spdx3' needs a spec"):
+        load_spec(_write(tmp_path, "\n".join(lines[:first] + rule[:end])))
+    override = lines.index("      spdx3:")
+    del lines[override : override + 3]
+    for name, keys in (("require_property", rule[:end]), ("require_any", any_probe)):
+        spec = load_spec(_write(tmp_path, "\n".join(lines[: first - 3] + keys)))
+        probe = spec.rules[-1].probe
+        assert probe and probe.name == name

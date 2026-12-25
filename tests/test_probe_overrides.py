@@ -160,6 +160,10 @@ UNSHARED = (
     "does not see what the override for 'spdx3' finds"
 )
 ACCEPT = "accept_with_advisory: [%s]"
+TRAINED = (
+    "{ name: require_relationship, params: { kind: component, "
+    "relationships: [trainedOn], direction: to } }"
+)
 
 
 def _accept(probe: str, value: str) -> str:
@@ -342,6 +346,12 @@ _REJECTED = {
         "",
         "rule 'demo-b' reads 'supplier' too, with other params or another accept_with",
     ),
+    "accept without sources, relationship to it": (
+        _supplier(f"spdx3: {_accept(TRAINED, '[no_assertion]')}"),
+        _author(),
+        "",
+        "accept_with_advisory needs a probe of SPDX 3 properties, of the ",
+    ),
     "accept no assertion of the document": (
         _author(f"spdx3: {_accept(DOCUMENT % 'createdBy', '[no_assertion]')}"),
         _supplier(),
@@ -446,7 +456,7 @@ def test_sbom_types_are_kept(tmp_path: Path) -> None:
 
 NAME = ProbeRef(name="require_property", params={"kind": "component"})
 CREATED_BY_NAME = ProbeRef(
-    name="require_document_property", params={"properties": ["createdBy"]}
+    name="require_document_property", params={"properties": ["createdBy.name"]}
 )
 WITH_OVERRIDE = replace(CREATED_BY_NAME, overrides={"spdx2": CREATED_BY_NAME})
 FOR_SPDX3 = "the override for 'spdx3'"
@@ -916,7 +926,12 @@ _named = _set("Organization", name="NOASSERTION")
     [
         (PROPERTY % "software_copyrightText", UNNAMED, LIB),
         (PROPERTY % "supportLevel", [_level], DATASET),
+        (PROPERTY % "supportLevel/support", [_level], DATASET),
         # Neither an agent nor the name of an element is "no assertion"
+        *[
+            (PROPERTY % f'"{prop}"', [_supplied(NO_ASSERTION)], None)
+            for prop in ("suppliedBy", "suppliedBy@Person", "suppliedBy.name")
+        ],
         (PROPERTY % "originatedBy", [_set(PACKAGE, originatedBy=[NO_ASSERTION])], None),
         (PROPERTY % "suppliedBy", [_named], None),
         *[

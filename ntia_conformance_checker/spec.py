@@ -140,7 +140,12 @@ class ProbeRef:
         refs = self.alternatives
         return (
             tuple(p for ref in refs for p in ref.params.get("properties") or ()),
-            tuple(r for ref in refs for r in ref.params.get("relationships") or ()),
+            tuple(
+                r
+                for ref in refs
+                if (ref.params.get("direction") or "from") == "from"
+                for r in ref.params.get("relationships") or ()
+            ),
         )
 
     @property

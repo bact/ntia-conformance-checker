@@ -50,9 +50,10 @@ and this project adheres to [Semantic Versioning][semver].
   passes if one of its probes does. A rule is about one kind of component
   (`component`, `ai_model`, `dataset` or `system`) and is `not-applicable` if the
   SBOM has none. If a `require_any` is about several kinds, any one of them can meet
-  the rule: every component of that kind must pass. A rule can ask for a value that
-  is or is not of a type (`name@Type`, `name@!Type`), and what a relationship and its
-  other end must be. Unknown names, and a probe of SPDX 3 in a rule that
+  the rule: every component of that kind must pass. A rule can ask for a value of a
+  vocabulary (`name/value`), a property of a value (`a.b`), a value that is or is
+  not of a type (`name@Type`, `name@!Type`), and what a relationship and its other
+  end must be. Unknown names, and one of the first three probes in a rule that
   would run it on SPDX 2, are errors when the file is loaded ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a

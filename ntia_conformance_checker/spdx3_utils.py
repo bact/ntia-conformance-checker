@@ -136,6 +136,15 @@ def get_spdx3_attribute_name(prop: str) -> str:
     return f"{prop}_" if iskeyword(prop) else prop
 
 
+#: Properties whose values are objects with a type from a vocabulary, each with
+#: the class of the objects and the property that has the type (SPDX 3.0.1
+#: Core/Classes/ExternalIdentifier and Core/Classes/ExternalRef).
+SPDX3_TYPED_PROPERTIES: dict[str, tuple[type[spdx3.SHACLObject], str]] = {
+    "externalIdentifier": (spdx3.ExternalIdentifier, "externalIdentifierType"),
+    "externalRef": (spdx3.ExternalRef, "externalRefType"),
+}
+
+
 @lru_cache(maxsize=None)
 def get_spdx3_element_types() -> dict[str, type[spdx3.Element]]:
     """
@@ -248,18 +257,46 @@ def get_spdx3_object_properties() -> dict[str, tuple[type[spdx3.SHACLObject], ..
 
 def split_spdx3_path_segment(segment: str) -> tuple[str, str]:
     """
-    Split a property that a rule names into its name and a type.
+    Split a segment of a property path into a property and a type.
 
     Args:
-        segment: ``name``, ``name@Type`` or ``name@!Type``.
+        segment: The segment: ``name``, ``name@Type`` or ``name@!Type``.
 
     Returns:
         tuple[str, str]: The property name, and the type that its value must be,
-            or must not be if it starts with ``!``; the type is empty if there
-            is none.
+            or must not be if it starts with ``!``; the type is empty if the
+            segment has none.
     """
     name, _, type_name = segment.partition("@")
     return name, type_name
+
+
+def get_spdx3_vocabulary(cls: type[spdx3.SHACLObject], prop: str) -> frozenset[str]:
+    """
+    Get the vocabulary entries that a property of an SPDX 3 class can have.
+
+    Args:
+        cls: A class of the SPDX 3 model bindings; not abstract.
+        prop: A property name as in SPDX 3 JSON.
+
+    Returns:
+        frozenset[str]: Entry names as in SPDX 3 JSON, such as ``container``
+            for ``software_primaryPurpose``, or the types of the objects for a
+            property in ``SPDX3_TYPED_PROPERTIES``. Empty if the class does not
+            have the property or its range is not a vocabulary.
+    """
+    cls, prop = SPDX3_TYPED_PROPERTIES.get(prop, (cls, prop))
+    if prop not in get_spdx3_property_names(cls):
+        return frozenset()
+    obj = cls()
+    if _accepts(obj, prop, "https://example.org/not-an-entry"):
+        return frozenset()
+    return frozenset(
+        iri.rsplit("/", maxsplit=1)[-1]
+        for vocabulary in spdx3.SHACLObject.CLASSES.values()
+        for iri in vocabulary.NAMED_INDIVIDUALS.values()
+        if _accepts(obj, prop, iri)
+    )
 
 
 def get_spdx3_element_id(value: Any) -> str:

@@ -39,11 +39,13 @@ from .adapter_interface import SbomAdapter
 from .spdx3_values import (
     _as_list,
     _get_value,
+    _identifies_component,
     _is_blank,
     _is_blank_ref,
     _is_no_assertion,
     _is_stated,
     _local_name,
+    _values_of_type,
     is_blank_license_expression,
 )
 
@@ -68,6 +70,14 @@ _LISTED_LICENSE_IRI = re.compile(
     r"(?!(?:NONE|NOASSERTION)$)(?!.*\.(?:html|json)$)[A-Z0-9.+-]+",
     re.IGNORECASE,
 )
+
+# Dictionary properties whose entries say something by the key alone, as SPDX
+# 3.0.1 Core/Classes/DictionaryEntry does not require a value. SPDX 3.0.1
+# Dataset/Properties/sensor "Describes a sensor used for collecting the data",
+# and the value is its calibration; other dictionary properties of a package,
+# such as AI/Properties/hyperparameter ("Records a hyperparameter value"), are
+# about the value.
+_KEY_ONLY_PROPERTIES = frozenset({"dataset_sensor"})
 
 # Properties for which the checker reads NOASSERTION as no value.
 _NOASSERTION_PROPERTIES = frozenset(
@@ -95,6 +105,30 @@ def _is_model(package: spdx3.software_Package) -> bool:
     primary = package.software_primaryPurpose
     purposes = set(map(_local_name, [primary, *package.software_additionalPurpose]))
     return "application" not in purposes or "model" in purposes
+
+
+def _has_walk(
+    spdx_id: str, levels: Sequence[dict[str, set[str]]], walked: frozenset[str]
+) -> bool:
+    """
+    Check if relationships lead from an element, one in each level.
+
+    Args:
+        spdx_id: The ID of the element.
+        levels: The relationships of each step; see ``Spdx3Adapter._levels``.
+        walked: IDs of the elements that led to this one.
+
+    Returns:
+        bool: True if there is a walk through all levels on which no element
+            is there twice.
+    """
+    if not levels:
+        return True
+    walked = walked | {spdx_id}
+    return any(
+        far not in walked and _has_walk(far, levels[1:], walked)
+        for far in levels[0].get(spdx_id, ())
+    )
 
 
 # pylint: disable-next=too-many-public-methods
@@ -391,23 +425,86 @@ class Spdx3Adapter(SbomAdapter):
             for item in _as_list(value)
         ]
 
-    def _has_property(self, obj: object, prop: str) -> bool:
+    def _nested_objects(
+        self, obj: object, segment: str, noassertion: bool, any_type: bool = False
+    ) -> list[spdx3.SHACLObject]:
+        """
+        Get the objects that a property of an object has or refers to.
+
+        Args:
+            obj: An SPDX 3 object.
+            segment: The property name, or ``name@Type`` (see ``_get_values``).
+            noassertion: Whether ``NOASSERTION`` strings say nothing.
+            any_type: Whether an external identifier counts if its type does not
+                identify a component.
+
+        Returns:
+            list[spdx3.SHACLObject]: The objects. One that the document does not
+                define is left out, and so is one that is not an element and
+                says nothing: a hash with a blank value, a dictionary entry
+                without a value (or, in ``_KEY_ONLY_PROPERTIES``, a key), or an
+                external identifier that does not identify a component.
+        """
+        prop, _ = split_spdx3_path_segment(segment)
+        items = self._resolve(self._get_values(obj, segment))
+        if prop == "externalIdentifier" and not any_type:
+            items = [
+                item
+                for item in items
+                if isinstance(item, spdx3.ExternalIdentifier)
+                and _identifies_component(item)
+            ]
+        key_only = prop in _KEY_ONLY_PROPERTIES
+        return [
+            item
+            for item in items
+            if isinstance(item, spdx3.Element)
+            or (
+                isinstance(item, spdx3.SHACLObject)
+                and _is_stated(
+                    getattr(item, "key", None) if key_only else item, noassertion
+                )
+            )
+        ]
+
+    def _has_property(self, obj: object, prop: str, noassertion: bool = False) -> bool:
         """
         Check if an object states a property.
 
         Args:
             obj: An SPDX 3 object.
-            prop: The property name, or ``name@Type`` (see ``_get_values``).
+            prop: The property name, or ``name/value`` for one value of a
+                vocabulary (see ``_values_of_type``), or ``a.b`` for a property
+                ``b`` of the value of ``a`` (see ``_nested_objects``). A
+                property without ``/value`` can be ``name@Type`` (see
+                ``_get_values``).
+            noassertion: Whether ``NOASSERTION`` strings say nothing, as in
+                ``_NOASSERTION_PROPERTIES`` and as the name of an agent.
 
         Returns:
-            bool: True if a value says something (see ``_has_value``), and is not
-                ``NOASSERTION`` for one of ``_NOASSERTION_PROPERTIES`` or the
-                name of an agent.
+            bool: True if a value says something (see ``_has_value``). On a
+                path, an external identifier whose type does not identify a
+                component counts only if the path asks for a type.
         """
+        head, _, rest = prop.partition(".")
+        if rest:
+            name, _ = split_spdx3_path_segment(head)
+            noassertion = noassertion or name in _NOASSERTION_PROPERTIES
+            any_type = rest.startswith("externalIdentifierType/")
+            return any(
+                self._has_property(item, rest, noassertion)
+                for item in self._nested_objects(obj, head, noassertion, any_type)
+            )
+        prop, _, wanted = prop.partition("/")
         name, _ = split_spdx3_path_segment(prop)
-        noassertion = name in _NOASSERTION_PROPERTIES or (
-            name == "name" and isinstance(obj, spdx3.Agent)
+        noassertion = (
+            noassertion
+            or name in _NOASSERTION_PROPERTIES
+            or (name == "name" and isinstance(obj, spdx3.Agent))
         )
+        if wanted:
+            values = _values_of_type(_get_value(obj, prop), prop, wanted)
+            return _is_stated(values, noassertion)
         return self._has_value(obj, prop, noassertion)
 
     def _has_value(self, obj: object, segment: str, noassertion: bool) -> bool:
@@ -425,7 +522,9 @@ class Spdx3Adapter(SbomAdapter):
                 does only if ``_refers_to_something``, and is not a none
                 individual if the elements are agents, as that names no one and
                 is not an agent (SPDX 3.0.1 Core/Individuals/NoneElement,
-                Core/Classes/Agent).
+                Core/Classes/Agent); if it gives it other objects, only one of
+                ``_nested_objects`` does. The text of a license expression does
+                not if it ``is_blank_license_expression``.
         """
         value = self._get_values(obj, segment)
         if value is None:
@@ -441,6 +540,10 @@ class Spdx3Adapter(SbomAdapter):
                 none = SPDX3_NONE_AND_NOASSERTION_IRIS
                 refs = [r for r in refs if get_spdx3_element_id(r) not in none]
             value = [r for r in refs if self._refers_to_something(r, is_license)]
+        elif classes:
+            return bool(self._nested_objects(obj, segment, noassertion))
+        elif prop == "simplelicensing_licenseExpression":
+            return not is_blank_license_expression(obj)
         return _is_stated(value, noassertion)
 
     def get_components_of_kind(
@@ -453,11 +556,19 @@ class Spdx3Adapter(SbomAdapter):
         kind: str,
         properties: Sequence[str],
         reachable_ids: set[str],
+        via: Sequence[str] = (),
     ) -> list[tuple[str, str]]:
+        wanted = ElementPattern(has=tuple(properties))
+        linked_ids = {
+            from_id
+            for _, from_id, to_id in self._links(via)
+            if self._matches(to_id, wanted)
+        }
         return [
             (name, spdx_id)
             for name, spdx_id, package in self._packages_of_kind(kind, reachable_ids)
-            if not self._has_any_property(package, properties)
+            if spdx_id not in linked_ids
+            and not self._has_any_property(package, properties)
         ]
 
     def _has_any_property(self, obj: object, properties: Sequence[str]) -> bool:
@@ -465,13 +576,15 @@ class Spdx3Adapter(SbomAdapter):
         return any(self._has_property(obj, prop) for prop in properties)
 
     def _links(
-        self, rel_types: Sequence[str]
+        self, rel_types: Sequence[str], has: Sequence[str] = ()
     ) -> Iterator[tuple[spdx3.Relationship, str, str]]:
         """
         Get the ends of the relationships of some types.
 
         Args:
             rel_types: SPDX 3 relationship types.
+            has: Properties; a relationship without any of them is left out.
+                Empty: none is.
 
         Yields:
             tuple[spdx3.Relationship, str, str]: A relationship, its ``from``
@@ -481,6 +594,8 @@ class Spdx3Adapter(SbomAdapter):
             for rel, from_id, to_ids in iter_relationship_objects_by_type(
                 self.object_set, rel_type
             ):
+                if has and not self._has_any_property(rel, has):
+                    continue
                 for to_id in to_ids:
                     yield rel, from_id, to_id
 
@@ -498,7 +613,7 @@ class Spdx3Adapter(SbomAdapter):
 
     def _matches(self, spdx_id: str, pattern: ElementPattern) -> bool:
         """
-        Check if an element matches a pattern.
+        Check if an element matches a pattern, but for ``pattern.relationship``.
 
         Args:
             spdx_id: The ID of the element.
@@ -512,25 +627,67 @@ class Spdx3Adapter(SbomAdapter):
         element = self.object_set.find_by_id(spdx_id)
         types = get_spdx3_element_types()
         classes = tuple(types[name] for name in pattern.types or ("Element",))
-        return isinstance(element, classes) and (
-            not pattern.has or self._has_any_property(element, pattern.has)
+        return (
+            isinstance(element, classes)
+            and (not pattern.has or self._has_any_property(element, pattern.has))
+            and all(self._has_property(element, prop) for prop in pattern.has_all)
         )
+
+    def _levels(
+        self, pattern: RelationshipPattern, floating_ids: set[str]
+    ) -> list[dict[str, set[str]]]:
+        """
+        Get the relationships of a pattern, and of each pattern nested in it.
+
+        Args:
+            pattern: The relationships that count, seen from the element.
+            floating_ids: IDs of the components that the root does not reach;
+                what they state is ignored.
+
+        Returns:
+            list[dict[str, set[str]]]: For the pattern, then for the one in its
+                target, and so on: ID of each element at the ``direction`` end,
+                to the IDs of the elements at the other end. The two are
+                different and say something, and the other end matches the
+                target. If the target is to be in a relationship, that is with
+                an element other than the one at the ``direction`` end.
+        """
+        target = pattern.target
+        nested: list[dict[str, set[str]]] = []
+        if target and target.relationship:
+            nested = self._levels(target.relationship, floating_ids)
+        far_ids: dict[str, set[str]] = {}
+        for rel, from_id, to_id in self._links(
+            pattern.relationships, pattern.relationship_has
+        ):
+            if from_id in floating_ids or not self._says_something(rel, from_id, to_id):
+                continue
+            near, far = from_id, to_id
+            if pattern.direction == "to":
+                near, far = to_id, from_id
+            # _has_walk checks the whole walk; a way that only leads back is left
+            # out here so that it does not have to try each one.
+            leads_on = not nested or any(i != near for i in nested[0].get(far, ()))
+            if leads_on and (target is None or self._matches(far, target)):
+                far_ids.setdefault(near, set()).add(far)
+        return [far_ids, *nested]
 
     def get_components_without_relationships(
         self, kind: str, pattern: RelationshipPattern, reachable_ids: set[str]
     ) -> list[tuple[str, str]]:
-        """Retrieve components that are not in a relationship of a pattern."""
-        target = pattern.target
-        related_ids = {
-            from_id
-            for rel, from_id, to_id in self._links(pattern.relationships)
-            if self._says_something(rel, from_id, to_id)
-            and (target is None or self._matches(to_id, target))
-        }
+        """
+        Retrieve components that are not in a relationship of a pattern.
+
+        An element is not evidence for itself: a nested pattern counts only if
+        it leads to an element that is not yet on the walk from the component,
+        the component included. How the SBOM groups the ``to`` elements of its
+        relationships, or repeats them, makes no difference.
+        """
+        levels = self._levels(pattern, self._known_and_package_ids[1] - reachable_ids)
         return [
             entry
             for entry in self.get_components_of_kind(kind, reachable_ids)
-            if entry[1] not in related_ids
+            if not _has_walk(entry[1], levels, frozenset())
         ]
 
     def get_element_names(self) -> dict[str, str]:
@@ -543,7 +700,7 @@ class Spdx3Adapter(SbomAdapter):
     def get_ids_with_no_assertion(
         self, properties: Sequence[str], relationships: Sequence[str]
     ) -> set[str]:
-        names = {split_spdx3_path_segment(prop)[0] for prop in properties}
+        names = {re.split("[@./]", prop)[0] for prop in properties}
         # No object property of a package, such as suppliedBy, which takes an Agent,
         # allows a no-assertion individual (SPDX 3.0.1 Core/Properties/suppliedBy,
         # Core/Individuals/NoAssertionElement)

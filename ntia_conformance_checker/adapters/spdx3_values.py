@@ -11,6 +11,7 @@ from spdx_python_model.bindings import v3_0_1 as spdx3
 
 from ntia_conformance_checker.spdx3_utils import (
     SPDX3_INDIVIDUAL_ALIASES,
+    SPDX3_TYPED_PROPERTIES,
     get_spdx3_attribute_name,
 )
 
@@ -36,8 +37,15 @@ _BLANK_INDIVIDUALS: frozenset[str] = frozenset(
     | {"NoAssertionElement", "expandedlicensing_NoAssertionLicense"}
 )
 
+# External identifier types that do not identify the component that has them,
+# but a flaw, a mailbox, a security matter or a URI scheme (SPDX 3.0.1
+# Core/Vocabularies/ExternalIdentifierType).
+_NOT_COMPONENT_IDENTIFIER_TYPES = frozenset(
+    {"cve", "email", "securityOther", "urlScheme"}
+)
+
 # Properties that hold what a non-element object says: Hash,
-# ContentIdentifier, DictionaryEntry,
+# ContentIdentifier, DictionaryEntry (but see _KEY_ONLY_PROPERTIES),
 # ExternalIdentifier, ExternalRef, ExternalMap, EnergyConsumption
 # and EnergyConsumptionDescription.
 _CONTENT_PROPERTIES = (
@@ -151,6 +159,34 @@ def _as_list(value: Any) -> list[Any]:
     if isinstance(value, (str, spdx3.SHACLObject)):
         return [value]
     return list(value or [])
+
+
+def _values_of_type(value: Any, prop: str, wanted: str) -> list[object]:
+    """
+    Get the values of a property that are a vocabulary entry, or have it as type.
+
+    Args:
+        value: The value of the property, or the list of its values.
+        prop: The property name.
+        wanted: The name of the entry, such as ``container``.
+
+    Returns:
+        list[object]: The values that are the entry; for ``externalIdentifier``
+            and ``externalRef``, the objects whose type is the entry.
+    """
+    _, type_prop = SPDX3_TYPED_PROPERTIES.get(prop, (None, ""))
+    return [
+        item
+        for item in _as_list(value)
+        if _local_name(getattr(item, type_prop, "") if type_prop else item) == wanted
+    ]
+
+
+def _identifies_component(identifier: spdx3.ExternalIdentifier) -> bool:
+    """Check if the type of an external identifier is one that identifies the
+    component that has it; see ``_NOT_COMPONENT_IDENTIFIER_TYPES``."""
+    type_ = _local_name(identifier.externalIdentifierType)
+    return type_ not in _NOT_COMPONENT_IDENTIFIER_TYPES
 
 
 def _is_no_assertion(value: object) -> bool:

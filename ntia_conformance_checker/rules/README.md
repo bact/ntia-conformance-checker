@@ -18,15 +18,15 @@ SPDX-License-Identifier: Apache-2.0
 
 Probes are few and general: each is one way to obtain and evaluate information,
 shared by many rules. A rule picks one in `probe` and gives it the names from the
-SPDX model in `params`. An unknown probe, param, kind, property, element type or
-relationship type is an error when the file is loaded.
+SPDX model in `params`. An unknown probe, param, kind, property, value, element
+type or relationship type is an error when the file is loaded.
 
 | Probe | Passes when |
 | --- | --- |
 | `require_component_attribute` | every component has the element `attribute`; with `kind: system`, every one that the SBOM is about (see [Kinds](#kinds)) |
 | `require_document_attribute` | the document has the element `attribute`; for `author`, `agent_types` (optional) says which authors count (see below) |
-| `require_property` | every component of `kind` has at least one of `properties`; blank and no-assertion values do not count |
-| `require_relationship` | every component of `kind` is the `from` end of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `target` (optional) says what the other end must be |
+| `require_property` | every component of `kind` has at least one of `properties`, itself or on an element that it has a relationship in `via` (optional) to; blank and no-assertion values do not count |
+| `require_relationship` | every component of `kind` is the `from` end, or the `to` end with `direction: to`, of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `relationship_has` and `target` (optional) say what the relationship and the other end must be |
 | `require_document_property` | the document or its creation information has at least one of `properties` |
 | `require_any` | every component, or the document, passes at least one of `probes`; if they are about several kinds, every component of one of the kinds |
 
@@ -48,25 +48,67 @@ Properties and
 relationship types are named as in SPDX 3.0.1 JSON, such as `ai_typeOfModel`
 and `trainedOn`.
 
-A property can be `name@Type`, to consider only the values of one type, such as
-`createdBy@Organization`, which leaves out a person.
+A property can be `name/value`, to ask for one value of a vocabulary:
 
-`Type` is named as in SPDX 3.0.1 JSON; a subclass counts. It must be the range of
-the property (`Agent` for `createdBy`) or a subclass of it. An element must be
-defined in the SBOM, as nothing else says what type it is, so one that is imported
-does not count.
+- `software_primaryPurpose/container`: the property has this entry of its
+  vocabulary.
+- `externalRef/securityPolicy`, `externalIdentifier/packageUrl`: one of the
+  external references or identifiers has this type, and a locator or an
+  identifier. `externalIdentifier` alone leaves out the types that do not
+  identify a component (`cve`, `email`, `securityOther`, `urlScheme`); each of
+  them counts if the rule asks for it.
+- A no-assertion value cannot be asked for, as it does not count.
+
+It can also be a path, `a.b`, to ask for a property of the value of another. A
+path can have any length and end in `/value`:
+
+- `originatedBy.externalIdentifier/email`, `suppliedBy.name`: a property of the
+  agent. `createdBy.name` and `createdUsing.name` do this for the document.
+- `verifiedUsing@Hash.algorithm/sha512`: a `Hash` of one algorithm (see `@Type`
+  below).
+- `ai_energyConsumption.ai_trainingEnergyConsumption.ai_energyQuantity`.
+
+One value that has the rest of the path is enough. An element on the path must be
+defined in the SBOM, not imported; another object must count as it does without
+the path, so a hash needs a value, and `externalIdentifier.identifier` leaves out
+the same types as `externalIdentifier`, unless the path asks for a type
+(`externalIdentifier.externalIdentifierType/cve`).
+
+Any property, alone or in a path, can be `name@Type`, to consider only the values
+of one type:
+
+- `verifiedUsing@Hash.hashValue`, `verifiedUsing@Hash`: a `Hash`, and not a
+  `PackageVerificationCode`, which has the same properties (SPDX 3.0.1
+  Core/Classes/Hash and Core/Classes/PackageVerificationCode).
+- `originatedBy@Organization.name`: the name of an organization, and not of a
+  person.
+
+`Type` is named as in `types` below; a subclass counts. It must be the range of the
+property (`IntegrityMethod` for `verifiedUsing`) or a subclass of it. The
+properties after it are those of `Type`. An element must be defined in the SBOM,
+also at the end of a path, as nothing else says what type it is: one that is
+imported, or a listed license given only by its IRI, does not count.
 `name@!Type` is the opposite: it leaves out the values that the SBOM defines as
 of the type or of a subclass, such as `createdBy@!SoftwareAgent`. An imported
 element counts, as nothing says that it is of the type.
+`name@Type/value` is an error: the values of a vocabulary are not objects, and
+`externalIdentifier` and `externalRef` have values of only one type.
 
-A name that every element or creation information has is an error, as asking for
-it checks nothing: `spdxId`, `type`, `creationInfo`, `created` and `specVersion`.
+A name that every element, relationship or creation information has is an error,
+also at the end of a path, as asking for it checks nothing: `spdxId`, `type`,
+`creationInfo`, `relationshipType`, `from`, `to`, `created` and `specVersion`. So
+is one with `@Type`; `kind` and `types` say what the ends of a relationship are. A
+path in `relationship_has` can go through `from`, such as `from.name`, but not
+through `to`, which can be several elements: `direction` and `target` are the way
+to say what each end must be.
 
 `require_relationship` takes the pattern of a relationship:
 
 | Key | The relationship counts if |
 | --- | --- |
 | `relationships` | it has one of these types |
+| `direction` | the component is its `from` end (default) or its `to` end |
+| `relationship_has` | it has at least one of these properties itself, such as `completeness` or `scope/runtime` |
 | `target` | the element at the other end matches this pattern |
 
 The pattern of an element has at least one of these keys:
@@ -75,9 +117,29 @@ The pattern of an element has at least one of these keys:
 | --- | --- |
 | `types` | it is of one of these types, or of a subclass |
 | `has` | it has at least one of these properties |
+| `has_all` | it has every one of these properties; one of `types`, or a subclass that is not left out, must be able to have them all |
+| `relationship` | it is in a relationship of this pattern (the keys above; `direction` is that of the element), with an element that the pattern has not come through |
 
 All the keys must hold for the same relationship and the same element. An element
-must be defined in the SBOM to match, so an imported element or "none" does not.
+must be defined in the SBOM to match, so an imported element or "none" does not. A
+pattern can follow up to four relationships, and an element is not evidence for
+itself: each relationship must lead to an element that is not the component or
+another one that the pattern has come through. So "a model is trained on a dataset
+that a model is trained on" needs a second model. It makes no difference if the
+SBOM states several `to` elements in one relationship or in several. For example,
+a model is trained on a dataset that contains a file with a content type:
+
+```yaml
+probe:
+  name: require_relationship
+  params:
+    kind: ai_model
+    relationships: [trainedOn]
+    target:
+      relationship:
+        relationships: [contains]
+        target: { types: [software_File], has: [contentType] }
+```
 
 `require_any` takes at least two probes, but not another `require_any`:
 
@@ -89,7 +151,7 @@ probe:
       - name: require_property
         params: { kind: dataset, properties: [dataset_intendedUse] }
       - name: require_relationship
-        params: { kind: dataset, relationships: [hasDistributionArtifact] }
+        params: { kind: dataset, relationships: [trainedOn, testedOn], direction: to }
 ```
 
 All of them are about components, or all about the document. A
@@ -98,7 +160,8 @@ All of them are about components, or all about the document. A
 it. If the SBOM has no component of the kind, the rule is `not-applicable`, as
 with a single probe.
 
-Probes about several kinds are for a rule that any one of the kinds can meet:
+Probes about several kinds are for a rule that any one of the kinds can meet,
+such as "the system or the models state a security policy":
 
 ```yaml
 probe:
@@ -106,9 +169,9 @@ probe:
   params:
     probes:
       - name: require_property
-        params: { kind: system, properties: [description] }
+        params: { kind: system, properties: [externalRef/securityPolicy] }
       - name: require_property
-        params: { kind: ai_model, properties: [description] }
+        params: { kind: ai_model, properties: [externalRef/securityPolicy] }
 ```
 
 - The rule passes if every component of one kind passes: here the system (every
@@ -133,7 +196,7 @@ What counts as a value:
 - A reference to an element counts if the SBOM defines or imports the element,
   whichever property or relationship has it, or if it is `SpdxOrganization`, by
   either of its IRIs, which SPDX 3.0.1 defines (Core/Individuals). As the SBOM
-  does not define that one, it does not match a `target` or `@Type`.
+  does not define that one, it does not match a `target`, `@Type` or path.
 - A license is the `to` of a `hasDeclaredLicense` or `hasConcludedLicense`, or
   the value of a property whose values are licenses, such as `dataLicense`. It
   counts if it is one of these, and not a license expression that is blank or
@@ -154,6 +217,10 @@ What counts as a value:
   ExpandedLicensing/Classes/ListedLicense and ListedLicenseException), so
   neither should be used in this form, but the checker does not detect it if the
   SBOM does not define the element.
+- An entry of a dictionary, such as `ai_metric` or `ai_hyperparameter`, needs a
+  value, except in `dataset_sensor`: its key names the sensor, and the value,
+  its calibration, is optional (SPDX 3.0.1 Dataset/Properties/sensor,
+  Core/Classes/DictionaryEntry).
 
 ### Accepting with an advisory
 
@@ -187,9 +254,9 @@ probe:
   field"); an absent or empty field is still missing, and `NONE` is a value.
 - Elsewhere, "no assertion" is `NoAssertionElement`, `NoAssertionLicense`, a
   text or a license expression of `NOASSERTION`, but not an agent of that name, in
-  one of the `properties` of the probe, or at the `to` end of one of its
-  `relationships`, whatever the `target` is. A blank or absent value is still
-  missing.
+  one of the `properties` of the probe (the first property of a path), or at the
+  `to` end of one of its `relationships`, whatever the `target` is. A blank or
+  absent value is still missing.
 - A property must allow the value: `suppliedBy` and `originatedBy` have agents,
   and `NoAssertionElement` is not one, so on SPDX 3 no value of theirs, or of the
   `attribute` `supplier`, is "no assertion".
@@ -265,5 +332,5 @@ or `system`, every package that the document describes.
 
 Only components reachable from the SBOM root are checked. If there is none of
 the kind, the rule is `not-applicable`, or `missing` if the kind is `system` or
-the SBOM has an unreachable one. An element that a component is related to, by a
-`target`, counts as evidence whether or not it is reachable itself.
+the SBOM has an unreachable one. An element that a component is related to, by
+`via` or a `target`, counts as evidence whether or not it is reachable itself.

@@ -76,6 +76,7 @@ class NullAdapter(SbomAdapter):
         kind: str,
         properties: Sequence[str],
         reachable_ids: set[str],
+        via: Sequence[str] = (),
     ) -> list[tuple[str, str]]:
         return []
 

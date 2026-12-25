@@ -55,7 +55,7 @@ class CheckerProtocol(Protocol):
         raise NotImplementedError
 
     def components_without_property(
-        self, kind: str, properties: Sequence[str]
+        self, kind: str, properties: Sequence[str], via: Sequence[str] = ()
     ) -> list[tuple[str, str]]:
         """See :meth:`.SbomAdapter.get_components_without_properties`."""
         raise NotImplementedError

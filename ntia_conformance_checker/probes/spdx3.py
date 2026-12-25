@@ -12,9 +12,15 @@ component must have, such as ``ai_typeOfModel`` on an AI model.  A spec that
 uses them must cover SPDX 3 only (``sbom_specs: [spdx3]``).
 
 Property, relationship and type names are those of SPDX 3.0.1 JSON, and are
-checked against the model bindings when a spec is loaded. ``name@Type`` asks for
-a value of that type or of a subclass, such as ``createdBy@Organization``, and
-``name@!Type`` for one that is not, such as ``createdBy@!SoftwareAgent``.
+checked against the model bindings when a spec is loaded. A property can be
+``name/value``, to ask for one value of a vocabulary: that of the property, such
+as ``software_primaryPurpose/container``, or the type of an external reference or
+identifier, such as ``externalRef/securityPolicy``. It can also be a path of any
+length, ``a.b``, to ask for a property of the value of another, such as
+``suppliedBy.name`` or ``externalIdentifier.issuingAuthority``. ``name@Type``, for
+any property of a path, asks for a value of that type or of a subclass, such as
+``verifiedUsing@Hash.algorithm/sha512``, and ``name@!Type`` for one that is not,
+such as ``createdBy@!SoftwareAgent``.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from ..spdx3_utils import (
     get_spdx3_element_types,
     get_spdx3_property_names,
     get_spdx3_range_classes,
+    get_spdx3_vocabulary,
     split_spdx3_path_segment,
 )
 from ._registry import CheckerProtocol, probe
@@ -40,18 +47,34 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
 
 
-# Names that every element or creation information has in SPDX 3 JSON (minimum
-# count 1 in SPDX 3.0.1 Core/Classes/Element and Core/Classes/CreationInfo), so
-# requiring one checks nothing. Other properties that the model requires can have a
-# value that says nothing.
+# Names that every element, relationship or creation information has in SPDX 3
+# JSON (minimum count 1 in SPDX 3.0.1 Core/Classes/Element,
+# Core/Classes/Relationship and Core/Classes/CreationInfo), so requiring one
+# checks nothing. No other class has properties of these names. Other properties
+# that the model requires can have a value that says nothing, such as a
+# dataset_datasetType of noAssertion.
 _ALWAYS_PRESENT = frozenset(
-    {"created", "creationInfo", "spdxId", "specVersion", "type"}
+    {
+        "created",
+        "creationInfo",
+        "from",
+        "relationshipType",
+        "spdxId",
+        "specVersion",
+        "to",
+        "type",
+    }
 )
 
 # The keys of the patterns that require_relationship takes; the probe has those of
 # a relationship as params.
-_RELATIONSHIP_KEYS = frozenset({"relationships", "target"})
-_ELEMENT_KEYS = frozenset({"types", "has"})
+_RELATIONSHIP_KEYS = frozenset(
+    {"relationships", "direction", "relationship_has", "target"}
+)
+_ELEMENT_KEYS = frozenset({"types", "has", "has_all", "relationship"})
+
+# How many relationships a pattern can follow from the component.
+_MAX_DEPTH = 4
 
 Classes: TypeAlias = "Collection[type[spdx3.SHACLObject]]"
 
@@ -126,8 +149,9 @@ def _check_names(
 
 def _check_properties(params: Mapping[str, object], key: str, classes: Classes) -> None:
     """
-    Check a param that lists SPDX 3 properties: ``name``; ``name@Type`` for a
-    property whose value must be of a type, ``name@!Type`` if it must not.
+    Check a param that lists SPDX 3 properties: ``name``, ``name/value`` or a
+    path, such as ``originatedBy.externalIdentifier/email``; ``name@Type`` for
+    a property whose value must be of a type, ``name@!Type`` if it must not.
 
     Args:
         params: The params of a rule's probe.
@@ -136,20 +160,60 @@ def _check_properties(params: Mapping[str, object], key: str, classes: Classes) 
 
     Raises:
         ValueError: If no class has one of the properties, it is in
-            ``_ALWAYS_PRESENT``, or a type cannot be asked for.
+            ``_ALWAYS_PRESENT``, a property before a dot does not have objects
+            as values, or a value or a type cannot be asked for.
     """
     for entry in _check_list(params, key):
         if not isinstance(entry, str):
             raise ValueError(f"{key} has unknown SPDX 3 names: {[entry]!r}")
-        name, at, _ = entry.partition("@")
+        path, slash, value = entry.partition("/")
+        *heads, last = path.split(".")
+        where = f"{key} has {entry!r}"
+        owners = classes
+        for head in heads:
+            _check_property(key, split_spdx3_path_segment(head)[0], owners)
+            owners = _check_range(where, head, owners)
+            if not owners:
+                raise ValueError(
+                    f"{where}, but the values of {head!r} have no properties"
+                )
+        name, at, _ = last.partition("@")
         if name in _ALWAYS_PRESENT:
             raise ValueError(
-                f"{key} has names that every element has, or creation "
-                f"information: {[entry]!r}"
+                f"{key} has names that every element has, or every relationship "
+                f"or creation information: {[entry]!r}"
             )
-        _check_property(key, name, classes)
+        _check_property(key, name, owners)
+        if at and slash:
+            raise ValueError(f"{where}, but {last!r} cannot take a value too")
         if at:
-            _check_range(f"{key} has {entry!r}", entry, classes)
+            _check_range(where, last, owners)
+        if slash:
+            _check_value(where, name, value, owners)
+
+
+def _check_has_all(params: Mapping[str, object], classes: Classes) -> None:
+    """
+    Check the ``has_all`` param of the pattern of an element.
+
+    Args:
+        params: The pattern.
+        classes: Classes that the element can have; not abstract.
+
+    Raises:
+        ValueError: If a property is not valid (see :func:`_check_properties`),
+            or no class has all of them.
+    """
+    _check_properties(params, "has_all", classes)
+    for cls in classes:
+        try:
+            _check_properties(params, "has_all", (cls,))
+        except ValueError:
+            continue
+        return
+    raise ValueError(
+        f"has_all has names that no type has together: {params['has_all']!r}"
+    )
 
 
 def _check_property(key: str, name: str, classes: Classes) -> None:
@@ -168,22 +232,30 @@ def _check_property(key: str, name: str, classes: Classes) -> None:
         raise ValueError(f"{key} has unknown SPDX 3 names: {[name]!r}")
 
 
-def _check_range(where: str, segment: str, classes: Classes) -> None:
+def _check_range(where: str, segment: str, classes: Classes) -> Classes:
     """
-    Check the type in ``name@Type`` or ``name@!Type``.
+    Check the type in ``name@Type`` or ``name@!Type``, and get the classes of
+    the values.
 
     Args:
         where: What to start the error message with.
-        segment: The property and the type.
+        segment: The property, as ``name``, ``name@Type`` or ``name@!Type``.
         classes: Classes that can have the property; not abstract.
 
+    Returns:
+        Classes: The classes, not abstract, that a value can have: those of
+            ``Type`` if there is one, or the others for ``!Type``. Empty if the
+            values are not objects.
+
     Raises:
-        ValueError: If the values are not objects, the type is not an SPDX 3 type,
-            it is not the range of the property or a subclass of it, or
-            ``!Type`` leaves no class.
+        ValueError: If there is a type but the values are not objects, it is not
+            an SPDX 3 type, it is not the range of the property or a subclass
+            of it, or ``!Type`` leaves no class.
     """
     name, type_name = split_spdx3_path_segment(segment)
     owners = {c for cls in classes for c in get_spdx3_range_classes(cls, name)}
+    if "@" not in segment:
+        return owners
     if not owners:
         raise ValueError(f"{where}, but the values of {name!r} have no type")
     excluded = type_name.startswith("!")
@@ -196,8 +268,34 @@ def _check_range(where: str, segment: str, classes: Classes) -> None:
         raise ValueError(
             f"{where}, but the values of {name!r} cannot be of type {type_name!r}"
         )
-    if excluded and narrowed == owners:
+    if not excluded:
+        return narrowed
+    if narrowed == owners:
         raise ValueError(f"{where}, but every value of {name!r} is of that type")
+    return owners - narrowed
+
+
+def _check_value(where: str, name: str, value: str, classes: Classes) -> None:
+    """
+    Check the value in ``name/value``.
+
+    Args:
+        where: What to start the error message with.
+        name: The property name.
+        value: The value.
+        classes: Classes that can have the property; not abstract.
+
+    Raises:
+        ValueError: If it is not in the vocabulary of the property, or is a
+            no-assertion value, which does not count.
+    """
+    allowed = {e for cls in classes for e in get_spdx3_vocabulary(cls, name)}
+    if not allowed:
+        raise ValueError(f"{where}, but {name!r} does not take a value")
+    if value not in allowed:
+        raise ValueError(f"{where}; the value must be one of {sorted(allowed)!r}")
+    if value.lower().startswith("noassertion"):
+        raise ValueError(f"{where}, but a no-assertion value does not count")
 
 
 def _check_keys(pattern: object, allowed: frozenset[str]) -> Mapping[str, object]:
@@ -225,17 +323,19 @@ def _check_keys(pattern: object, allowed: frozenset[str]) -> Mapping[str, object
     return given
 
 
-def _check_element_pattern(pattern: object) -> None:
+def _check_element_pattern(pattern: object, depth: int) -> None:
     """
     Check the pattern of the element at the other end of a relationship.
 
     Args:
         pattern: The pattern; see :func:`require_relationship`.
+        depth: How many relationships lead to the element.
 
     Raises:
         ValueError: If it is not a mapping of known keys, or is empty; a type is
-            not that of an SPDX 3 element; or no element of these types can
-            have one of the properties.
+            not that of an SPDX 3 element; no element of these types can have one of the
+            properties, or all of ``has_all``; or the pattern of its
+            relationship is not valid.
     """
     given = _check_keys(pattern, _ELEMENT_KEYS)
     types = get_spdx3_element_types()
@@ -245,33 +345,66 @@ def _check_element_pattern(pattern: object) -> None:
     classes = get_spdx3_concrete_classes(*(types[name] for name in names))
     if "has" in given:
         _check_properties(given, "has", classes)
+    if "has_all" in given:
+        _check_has_all(given, classes)
+    if "relationship" in given:
+        try:
+            _check_relationship_pattern(given["relationship"], depth + 1)
+        except ValueError as err:
+            raise ValueError(f"relationship: {err}") from err
 
 
-def _check_relationship_pattern(pattern: object) -> None:
+def _check_relationship_pattern(pattern: object, depth: int = 1) -> None:
     """
     Check the pattern of a relationship.
 
     Args:
         pattern: The pattern; see :func:`require_relationship`.
+        depth: How many relationships the pattern is from the component, itself
+            included.
 
     Raises:
-        ValueError: If it is not a mapping of known keys, a relationship type
-            is unknown, or ``target`` is not valid.
+        ValueError: If it is not a mapping of known keys, or is too deep; a
+            relationship type or ``direction`` is unknown; no relationship can
+            have one of ``relationship_has``, or one goes through ``to``; or
+            ``target`` is not valid.
     """
+    if depth > _MAX_DEPTH:
+        raise ValueError(f"a pattern can have at most {_MAX_DEPTH} relationships")
     given = _check_keys(pattern, _RELATIONSHIP_KEYS)
     _check_names(given, "relationships", SPDX3_RELATIONSHIP_TYPES)
+    if given.get("direction", "from") not in ("from", "to"):
+        raise ValueError(
+            f"direction must be 'from' or 'to'; got {given['direction']!r}"
+        )
+    if "relationship_has" in given:
+        classes = get_spdx3_concrete_classes(spdx3.Relationship)
+        _check_properties(given, "relationship_has", classes)
+        through_to = [
+            entry
+            for entry in _check_list(given, "relationship_has")
+            if isinstance(entry, str) and entry.startswith(("to.", "to@"))
+        ]
+        if through_to:
+            raise ValueError(
+                "relationship_has cannot go through 'to', which can be several "
+                f"elements; use target: {through_to!r}"
+            )
     if "target" in given:
         try:
-            _check_element_pattern(given["target"])
+            _check_element_pattern(given["target"], depth)
         except ValueError as err:
             raise ValueError(f"target: {err}") from err
 
 
 def _element_pattern(pattern: Mapping[str, Any]) -> ElementPattern:
     """Make an element pattern from one that :func:`_check_element_pattern` accepts."""
+    nested = pattern.get("relationship")
     return ElementPattern(
         types=tuple(pattern.get("types") or ()),
         has=tuple(pattern.get("has") or ()),
+        has_all=tuple(pattern.get("has_all") or ()),
+        relationship=_relationship_pattern(nested) if nested else None,
     )
 
 
@@ -281,6 +414,8 @@ def _relationship_pattern(pattern: Mapping[str, Any]) -> RelationshipPattern:
     target = pattern.get("target")
     return RelationshipPattern(
         relationships=tuple(pattern["relationships"]),
+        direction=pattern.get("direction") or "from",
+        relationship_has=tuple(pattern.get("relationship_has") or ()),
         target=_element_pattern(target) if target else None,
     )
 
@@ -293,11 +428,14 @@ def _check_property_params(params: Mapping[str, object]) -> None:
         params: The params of a rule's probe.
 
     Raises:
-        ValueError: If ``kind`` is unknown, or the classes of the kind do not
-            have one of ``properties`` or it cannot have the type.
+        ValueError: If ``kind`` is unknown, the classes of the kind do not have
+            one of ``properties`` or it cannot have the value, or a ``via`` is
+            not a relationship type.
     """
     classes = SPDX3_KIND_CLASSES[_check_kind(params)]
     _check_properties(params, "properties", classes)
+    if params.get("via") is not None:
+        _check_names(params, "via", SPDX3_RELATIONSHIP_TYPES)
 
 
 def _check_relationship_params(params: Mapping[str, object]) -> None:
@@ -326,7 +464,7 @@ def _check_document_params(params: Mapping[str, object]) -> None:
     Raises:
         ValueError: If neither SPDX 3.0.1 Core/Classes/SpdxDocument nor
             Core/Classes/CreationInfo has one of ``properties`` or it cannot
-            have the type.
+            have the value.
     """
     _check_properties(params, "properties", (spdx3.SpdxDocument, spdx3.CreationInfo))
 
@@ -340,47 +478,80 @@ def require_property(
     *,
     kind: str,
     properties: list[str],
+    via: list[str] | None = None,
 ) -> Iterable[Finding]:
     """Require every component of ``kind`` to have one of ``properties``.
 
     A property counts if its value says something: not if it is blank, a
-    no-assertion value, or an agent or tool that has no name. A reference to an
-    element counts only if the document defines or imports the element.
+    no-assertion value (also as the text of a license expression), an agent or
+    tool that has no name, an external identifier of a type that does not
+    identify a component, or a dictionary entry without a value. A reference to
+    an element, by any property, counts only if the document defines or imports
+    the element, or it is a license on the SPDX License List (see
+    :func:`require_relationship`) as the value of a property that takes a
+    license. The key of a ``dataset_sensor`` entry is
+    enough, as it names the sensor (SPDX 3.0.1 Dataset/Properties/sensor).
 
-    With ``name@Type``, only the values of that type or of a subclass are
-    considered. An element must then be defined in the document, as nothing says
-    what type an imported one has. ``Type`` is the range of the property or a
-    subclass of it. ``name@!Type`` leaves out the values that the document defines
-    as of that type or a subclass, e.g. ``createdBy@!SoftwareAgent``; an imported
-    element, whose type is unknown, counts.
+    With ``name/value``, only that value counts: an entry of the vocabulary of
+    the property, or an external reference (with a locator) or identifier of
+    that type. An external identifier of any type counts if its type is asked
+    for, e.g. ``externalIdentifier/cve``.
+
+    With a path ``a.b``, one value of ``a`` that has ``b`` is enough. The value
+    must be defined in the document, not imported, and if it is not an element
+    it must count as a value of ``a`` alone does, e.g. a hash must have a value.
+    So ``externalIdentifier.identifier`` leaves out the types that do not
+    identify a component, unless the path asks for a type, e.g.
+    ``externalIdentifier.externalIdentifierType/cve``.
+
+    With ``name@Type``, alone or in a path, only the values of that type or of a
+    subclass are considered, e.g. ``verifiedUsing@Hash`` leaves out a
+    ``PackageVerificationCode`` (SPDX 3.0.1 Core/Classes/Hash and
+    Core/Classes/PackageVerificationCode). An element must then be defined in the
+    document, as nothing says what type an imported one has. ``Type`` is the
+    range of the property or a subclass of it, and cannot be combined with
+    ``/value`` on the same property. ``name@!Type`` leaves out the values that
+    the document defines as of that type or a subclass, e.g.
+    ``createdBy@!SoftwareAgent``; an imported element, whose type is unknown,
+    counts.
 
     Args:
         checker: the running checker instance.
         kind: a key of
             :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`.
         properties: SPDX 3 property names, e.g. ``["builtTime", "releaseTime"]``,
-            or ``name@Type``, e.g. ``["suppliedBy@Organization"]``.
+            ``name/value``, e.g. ``["externalRef/securityPolicy"]``, or a path,
+            e.g. ``["originatedBy.externalIdentifier/email"]`` or
+            ``["verifiedUsing@Hash.hashValue"]``.
+        via: SPDX 3 relationship types, e.g. ``["hasDistributionArtifact"]``;
+            a property of an element that the component has such a relationship
+            to also counts.
 
     Yields:
         Finding: One for each component that has none of the properties.
     """
-    for name, spdx_id in checker.components_without_property(kind, properties):
+    for name, spdx_id in checker.components_without_property(
+        kind, properties, via or ()
+    ):
         yield Finding(component_id=spdx_id, component_name=name)
 
 
 @probe("require_relationship", validate=_check_relationship_params, spdx3_only=True)
-def require_relationship(
+def require_relationship(  # pylint: disable=too-many-arguments
     checker: CheckerProtocol,
     *,
     kind: str,
     relationships: list[str],
+    direction: str = "from",
+    relationship_has: list[str] | None = None,
     target: dict[str, Any] | None = None,
 ) -> Iterable[Finding]:
     """Require every component of ``kind`` to be in one of ``relationships``.
 
     A relationship counts if its other end is another element that the document
     defines or imports. ``NoneElement`` and ``NoneLicense`` count too, as they
-    state that there is none; no-assertion values do not.
+    state that there is none; no-assertion values do not. With ``direction:
+    to``, a relationship from an unreachable component does not count.
 
     The ``to`` of a ``hasDeclaredLicense`` or ``hasConcludedLicense`` must be a
     license: not ``NoneElement``, ``SpdxOrganization``, or an element that the
@@ -399,6 +570,14 @@ def require_relationship(
       of one of them, or of a subclass.
     * ``has``: properties as in :func:`require_property`, e.g.
       ``["contentType"]``; the element has at least one of them.
+    * ``has_all``: the same; the element has every one of them. One of
+      ``types``, or a subclass that is not left out, must be able to have them
+      all.
+    * ``relationship``: the element is in a relationship of this pattern, which
+      has the same keys as the params of this probe but ``kind``; its
+      ``direction`` is that of the element. The element at its other end must
+      be one that the pattern has not come through, the component included, as
+      an element is not evidence for itself. At most four relationships deep.
 
     All conditions must hold for the same relationship and the same element.
     With ``target``, the element must be defined in the document: an imported
@@ -410,12 +589,27 @@ def require_relationship(
         kind: a key of
             :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`.
         relationships: SPDX 3 relationship types, e.g. ``["dependsOn"]``.
+        direction: the end that the component must be: ``"from"``, or ``"to"``,
+            e.g. for a dataset that a model is ``trainedOn``.
+        relationship_has: properties of the relationship itself, one of which
+            it must have, e.g. ``["completeness"]`` or ``["scope/runtime"]``; a
+            ``completeness`` of ``noAssertion`` does not count. A path can
+            start at ``from``, e.g. ``["from.name"]``, but not at ``to``, which
+            can be several elements; use ``target`` for conditions on the
+            element at the other end.
         target: the pattern of the element at the other end.
 
     Yields:
         Finding: One for each component that is in none of the relationships.
     """
-    pattern = _relationship_pattern({"relationships": relationships, "target": target})
+    pattern = _relationship_pattern(
+        {
+            "relationships": relationships,
+            "direction": direction,
+            "relationship_has": relationship_has,
+            "target": target,
+        }
+    )
     for name, spdx_id in checker.components_without_relationship(kind, pattern):
         yield Finding(component_id=spdx_id, component_name=name)
 
@@ -430,7 +624,9 @@ def require_document_property(
         checker: the running checker instance.
         properties: SPDX 3 property names, e.g. ``["createdUsing"]``; one that
             says something is enough, as in :func:`require_property`, also
-            ``name@Type``, e.g. ``["createdBy@Organization"]``.
+            ``name/value``, e.g. ``["profileConformance/ai"]``, or a path, e.g.
+            ``["createdBy.name"]`` or ``["createdBy@Organization.name"]``. A
+            ``dataLicense`` counts as in :func:`require_relationship`.
 
     Yields:
         Finding: One for the document if it has none of the properties.

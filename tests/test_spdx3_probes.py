@@ -220,6 +220,18 @@ def _energy(**props: str) -> dict[str, object]:
         ("externalIdentifier", _identifier("packageUrl"), True),
         ("externalIdentifier", _identifier("other"), True),
         ("externalIdentifier", _identifier("packageUrl", " "), False),
+        ("externalIdentifier", _identifier("cve"), False),
+        ("externalIdentifier/packageUrl", _identifier("packageUrl"), True),
+        ("externalIdentifier/packageUrl", _identifier("packageUrl", " "), False),
+        ("externalIdentifier/packageUrl", _identifier("cpe23"), False),
+        ("externalIdentifier/cve", _identifier("cve"), True),
+        ("externalRef/securityPolicy", _reference("securityPolicy", "x"), True),
+        ("externalRef/securityPolicy", _reference("securityPolicy", " "), False),
+        ("externalRef/securityPolicy", _reference("license", "x"), False),
+        ("software_primaryPurpose/model", "model", True),
+        ("software_primaryPurpose/model", "file", False),
+        ("software_primaryPurpose/model", None, False),
+        ("software_additionalPurpose/data", ["model", "data"], True),
         ("externalRef", [{"type": "ExternalRef", "locator": ["x"]}], True),
         ("externalRef", [{"type": "ExternalRef", "comment": "x"}], False),
         (
@@ -265,6 +277,10 @@ def test_property_values(
     assert checker.table_elements == [("A?", passes)]
 
 
+def _entry(key: str) -> list[dict[str, str]]:
+    return [{"type": "DictionaryEntry", "key": key}]
+
+
 DISTRIBUTED = [
     _add("software_File", "file", software_copyrightText="(c)"),
     _link("dataset", "hasDistributionArtifact", "file"),
@@ -288,22 +304,38 @@ DISTRIBUTED = [
             [_set("dataset", dataset_datasetType=["noAssertion"])],
             ["dataset"],
         ),
+        # The key names the sensor
+        (
+            "properties: [dataset_sensor]",
+            [
+                _set("dataset", dataset_sensor=_entry("thermometer")),
+                _set("test-dataset", dataset_sensor=_entry(" ")),
+            ],
+            ["test-dataset"],
+        ),
         (
             "properties: [software_copyrightText]",
             DISTRIBUTED,
             ["test-dataset", "dataset"],
         ),
+        (
+            "properties: [software_copyrightText], via: [hasDistributionArtifact]",
+            DISTRIBUTED,
+            ["test-dataset"],
+        ),
     ],
 )
-def test_any_property(
+def test_any_property_and_via(
     tmp_path: Path, params: str, edits: list[Edit], failing: list[str]
 ) -> None:
-    """One of the properties is enough."""
+    """One of the properties is enough, on a linked element too with ``via``."""
     checker = _check(tmp_path, "property", f"kind: dataset, {params}", *edits)
     assert _failing(checker) == failing
 
 
+USED = "kind: dataset, relationships: [trainedOn, testedOn], direction: to"
 PARENT = "kind: ai_model, relationships: [descendantOf]"
+DESCENDED = f"{PARENT}, direction: to"
 LICENSE = "kind: ai_model, relationships: [hasDeclaredLicense]"
 CONCLUDED = "kind: ai_model, relationships: [hasConcludedLicense]"
 LICENSING = "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/"
@@ -322,6 +354,9 @@ def _expression(text: str) -> Edit:
 @pytest.mark.parametrize(
     ("params", "edits", "failing"),
     [
+        (USED, [], []),
+        (USED.replace(", testedOn", ""), [], ["test-dataset"]),
+        (USED.replace("to", "from"), [], ["test-dataset", "dataset"]),
         ("kind: system, relationships: [contains, dependsOn]", [], []),
         (PARENT, [], ["model"]),
         (PARENT, [_link("app", "descendantOf", "model")], ["model"]),
@@ -331,7 +366,22 @@ def _expression(text: str) -> Edit:
         (PARENT, [_link("model", "descendantOf", "model")], ["model"]),
         (PARENT, [*IMPORTED, _link("model", "descendantOf", "imported")], []),
         (LICENSE, [_link("model", "hasDeclaredLicense", "ghost")], ["model"]),
+        (DESCENDED, [_link("ghost", "descendantOf", "model")], ["model"]),
+        (DESCENDED, [_link("dataset", "descendantOf", "model")], []),
         # A component that the root does not reach, and a file, which is none
+        (
+            DESCENDED,
+            [
+                _add("software_Package", "floating"),
+                _link("floating", "descendantOf", "model"),
+            ],
+            ["model"],
+        ),
+        (
+            DESCENDED,
+            [_add("software_File", "file"), _link("file", "descendantOf", "model")],
+            [],
+        ),
         (
             PARENT,
             [_link("model", "descendantOf", CORE + "NoAssertionElement")],
@@ -369,6 +419,35 @@ def test_relationships(
     """The component is at the given end, and the other end says something."""
     checker = _check(tmp_path, "relationship", params, *edits)
     assert _failing(checker) == failing
+
+
+ANY_OF_TWO = (
+    "probes: [{{name: require_property, params: {{kind: {0}, properties: [{1}]}}}}, "
+    "{{name: require_relationship, params: "
+    "{{kind: {0}, relationships: [trainedOn], direction: to}}}}]"
+)
+
+
+def test_reports_of_require_any(tmp_path: Path, reports: Reports) -> None:
+    """Reports show the rule like one with a single probe."""
+    checker = _check(
+        tmp_path, "any", ANY_OF_TWO.format("dataset", "dataset_intendedUse")
+    )
+    for report in reports(checker):
+        assert "A? (1): TestData" in report
+    (result,) = checker.output_json()["ruleResults"]
+    finding = {"id": f"{BASE}test-dataset", "name": "TestData", "note": ""}
+    assert result == {"id": RULE_ID, "outcome": "missing", "findings": [finding]}
+    results = checker.output_sarif()["runs"][0]["results"]
+    (sarif,) = [r for r in results if r["ruleId"] == RULE_ID]
+    (location,) = sarif["locations"]
+    assert location["logicalLocations"][0]["name"] == f"{BASE}test-dataset"
+
+    checker = _check(
+        tmp_path, "any", ANY_OF_TWO.format("ai_model", "name"), *APPLICATION
+    )
+    (entry,) = checker.output_json()["conformanceMessages"]
+    assert entry["message"].endswith("that they are about: ai_model.")
 
 
 TOOL = [_set("CreationInfo", createdUsing=[BASE + "tool"])]
@@ -412,6 +491,16 @@ def _inline_license(text: str) -> Edit:
         ("createdBy", [_set("CreationInfo", createdBy=[NONE_ELEMENT])], False),
         ("createdBy@!Person", [*IMPORTED, by_imported], True),
         ("createdBy@!Person", [by_imported], False),
+        ("createdBy.name", [], True),
+        ("createdBy.name", [_set("org", name=" ")], False),
+        ("createdBy.externalIdentifier/email", [], False),
+        (
+            "createdBy.externalIdentifier/email",
+            [_set("org", externalIdentifier=_identifier("email"))],
+            True,
+        ),
+        ("createdUsing.name", [*TOOL, _add("Tool", "tool", name="T")], True),
+        ("createdUsing.name", [*TOOL, _add("Tool", "tool")], False),
         ("rootElement", [], True),
         ("rootElement", [_set("doc", rootElement=[BASE + "ghost"])], False),
     ],
@@ -649,10 +738,16 @@ def test_every_checker_has_the_accessors() -> None:
         ("property", "kind: dataset, properties: [ai_domain]", "'ai_domain'"),
         ("property", "kind: dataset, properties: [packageVersion]", "'packageV"),
         ("property", "kind: dataset, properties: [get_id]", "'get_id'"),
+        ("property", "kind: dataset, properties: [name], via: [has]", "via has"),
         ("property", "kind: dataset, properties: [spdxId, name]", r"\['spdxId'\]"),
         ("document_property", "properties: [creationInfo]", "every element has"),
         ("relationship", "kind: x, relationships: [contains]", "kind must be"),
         ("relationship", "kind: dataset, relationships: [CONTAINS]", "'CONTAINS'"),
+        (
+            "relationship",
+            "kind: dataset, relationships: [contains], direction: up",
+            "direction must be 'from' or 'to'; got 'up'",
+        ),
         ("document_property", "properties: [suppliedBy]", "'suppliedBy'"),
     ],
 )
@@ -671,3 +766,18 @@ def test_properties_of_a_spec_not_loaded_from_a_file(tmp_path: Path) -> None:
     spec.rules[0].probe.params["properties"] = ["nope"]
     with pytest.raises(ValueError, match="unknown SPDX 3 names"):
         RuleBasedChecker(str(AI), compliance=spec, sbom_spec="spdx3")
+
+
+def test_params_of_a_spec_not_loaded_from_a_file(tmp_path: Path) -> None:
+    """A spec built in code has its params checked by the checker."""
+    spec = _spec(tmp_path, *PROBES[1])
+    assert spec.rules[0].probe
+    spec.rules[0].probe.params["relationships"] = ["nope"]
+    for sbom, sbom_spec in ((AI, "spdx3"), (SPDX2, "spdx2")):
+        with pytest.raises(ValueError, match="unknown SPDX 3 names"):
+            RuleBasedChecker(str(sbom), compliance=spec, sbom_spec=sbom_spec)
+
+    spec = _spec(tmp_path, "property", "kind: ai_model, properties: [name]")
+    assert spec.rules[0].probe
+    spec.rules[0].probe.params.update(properties=("name",), via=None)
+    assert RuleBasedChecker(str(AI), compliance=spec, sbom_spec="spdx3").compliant

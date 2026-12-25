@@ -435,7 +435,7 @@ class BaseChecker(ABC):
         return bool(getattr(self, attr))
 
     def components_without_property(
-        self, kind: str, properties: Sequence[str]
+        self, kind: str, properties: Sequence[str], via: Sequence[str] = ()
     ) -> list[tuple[str, str]]:
         """
         Retrieve reachable components of a kind that have none of some properties.
@@ -443,7 +443,7 @@ class BaseChecker(ABC):
         See :meth:`.SbomAdapter.get_components_without_properties`.
         """
         return self.adapter.get_components_without_properties(
-            kind, properties, self.reachable_component_ids
+            kind, properties, self.reachable_component_ids, via
         )
 
     def components_without_relationship(
