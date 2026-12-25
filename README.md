@@ -115,8 +115,8 @@ on SPDX 2:
   Core/Vocabularies/RelationshipType). For `ntia` only, `originatedBy` counts as
   `suppliedBy` does: "Supplier refers to the originator or manufacturer of the
   software component" (NTIA 2021 IV. Minimum Elements > Data Fields).
-- The author, the timestamp and, for `cisa2026`, the format version and the tool are
-  those of the document, or of every `Bom` (such as an `Sbom`) that is a root of it.
+- The author and the timestamp are those of the document, or of every `Bom` (such as
+  an `Sbom`) that is a root of it.
 - Author: one `createdBy` must be an agent that the SBOM defines, with a name
   that is not blank or `NOASSERTION`, or one that it imports. A tool
   (`createdUsing`) does not count, nor, for `fsct3`, a `SoftwareAgent` (FSCT 3rd
@@ -198,6 +198,8 @@ a separate standard (`ntia`). Each of their 17 data fields has a rule:
   every report names the elements that are not checked, as SPDX has no form for
   them that the checker can read. The Practices and Processes elements are about how
   an organization works with SBOMs, so they have no rule.
+- On SPDX 3, the author, timestamp, format version and tool are those of the
+  document, or of every `Bom` (such as an `Sbom`) that is a root of it.
 - The document uses "should" for all of its elements. That each data field is
   required follows the BOM vocabulary, <https://w3id.org/bom/req/cisa2026/>.
 - The producer is who created the component. A supplier does not stand in for it.

@@ -424,8 +424,8 @@ class RuleBasedChecker(BaseChecker):
         """
         State what a result of the spec means, and what was not checked.
 
-        Only for a parsed SBOM, and a spec with an :attr:`~.spec.Spec.advisory`. The rules that
-        are ``not-checked`` are named by their element.
+        Only for a parsed SBOM, and a spec with an :attr:`~.spec.Spec.advisory`.
+        The rules that are ``not-checked`` are named by their element.
         """
         if not self.doc or not self._spec.advisory:
             return
