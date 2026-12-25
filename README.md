@@ -140,8 +140,9 @@ on SPDX 2:
   Core/Individuals/NoAssertionElement), and an absent supplier has no default
   meaning. So `fsct3` finds no such statement, and the supplier is missing: a gap
   between FSCT and SPDX 3, which may change if SPDX gets a way to state it. Name
-  the supplier, if it is known. Whether an `availableFrom` relationship to
-  `NoAssertionElement` states it is an open question; it is read so for now.
+  the supplier, if it is known. An `availableFrom` relationship to
+  `NoAssertionElement` does not state it either, as it is about "the additional
+  supplier".
 
 On an SPDX 2 SBOM, `ntia` and `fsct3` count these:
 
