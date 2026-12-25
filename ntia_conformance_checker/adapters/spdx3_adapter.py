@@ -25,6 +25,7 @@ from ntia_conformance_checker.spdx3_utils import (
     SPDX3_KIND_CLASSES,
     SPDX3_NONE_AND_NOASSERTION_IRIS,
     SPDX3_NOT_LICENSE_IRIS,
+    get_all_package_ids,
     get_all_packages,
     get_spdx3_element_id,
     get_spdx3_element_types,
@@ -341,9 +342,10 @@ class Spdx3Adapter(SbomAdapter):
 
     @cached_property
     def _known_and_package_ids(self) -> tuple[set[str], set[str]]:
-        """IDs of the elements that the document defines or imports, and of
-        the packages that it defines."""
-        return _collect_spdx3_known_and_package_ids(self.object_set)
+        """IDs of the elements that the document defines or imports, and of the
+        packages that it defines, also inside another object."""
+        known_ids, _ = _collect_spdx3_known_and_package_ids(self.object_set)
+        return known_ids, get_all_package_ids(self.object_set)
 
     @cached_property
     def _root_ids(self) -> set[str]:
