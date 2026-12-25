@@ -277,11 +277,12 @@ class Spdx3Adapter(SbomAdapter):
 
     def _is_known(self, spdx_id: str) -> bool:
         """Check if the document or the SPDX 3 model defines an element, or, if
-        imported elements count, the document imports it."""
-        return spdx_id in self._known_and_package_ids[0] and (
-            self._count_imported
+        imported elements count, the document imports it. An element that is
+        written inside another object is defined too."""
+        return (
+            self.object_set.find_by_id(spdx_id) is not None
             or spdx_id in SPDX3_INDIVIDUAL_ELEMENT_IRIS
-            or self.object_set.find_by_id(spdx_id) is not None
+            or (self._count_imported and spdx_id in self._known_and_package_ids[0])
         )
 
     def _refers_to_something(self, ref: object) -> bool:
