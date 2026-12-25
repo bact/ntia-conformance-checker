@@ -148,6 +148,28 @@ def test_no_assertion_instead_of_a_text(tmp_path: Path) -> None:
     assert RuleBasedChecker(path, compliance=spec, sbom_spec="spdx3").compliant
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("builtTime", "2026-01-01T00:00:00Z"),
+        ("ai_autonomyType", "yes"),
+        ("ai_energyConsumption", {"type": "ai_EnergyConsumption"}),
+        ("software_attributionText", ["a", "b"]),
+    ],
+)
+def test_no_assertion_beside_any_value(
+    tmp_path: Path, name: str, value: object
+) -> None:
+    """A value that is not a string is no "no assertion", and no error."""
+    params = _model(f"comment, {name}")
+    _check(tmp_path, "property", params, _set("model", **{name: value}))
+    spec = _spec(
+        tmp_path, "property", params, keys="accept_with_advisory: [no_assertion]"
+    )
+    path = str(tmp_path / "sbom.json")
+    assert RuleBasedChecker(path, compliance=spec, sbom_spec="spdx3").rule_results()
+
+
 STATEMENT = "kind: dataset, relationships: [contains, dependsOn]"
 COMPLETE = f"{STATEMENT}, has: [completeness]"
 REVIEWED = f"{STATEMENT}, relationship_has: [comment=reviewed]"
