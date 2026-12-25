@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from ..model import Finding
+    from ..model import Finding, RelationshipPattern
 
 
 class CheckerProtocol(Protocol):
@@ -55,6 +55,12 @@ class CheckerProtocol(Protocol):
         self, kind: str, properties: Sequence[str]
     ) -> list[tuple[str, str]]:
         """See :meth:`.SbomAdapter.get_components_without_properties`."""
+        raise NotImplementedError
+
+    def components_without_relationship(
+        self, kind: str, pattern: RelationshipPattern
+    ) -> list[tuple[str, str]]:
+        """See :meth:`.SbomAdapter.get_components_without_relationships`."""
         raise NotImplementedError
 
     def has_components(self, kind: str) -> bool:

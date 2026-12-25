@@ -12,6 +12,9 @@
 * :class:`RuleResult` -- the :data:`Outcome` of one rule on one SBOM, with
   its findings.
 
+* :class:`RelationshipPattern` and :class:`ElementPattern` -- which SPDX 3
+  relationships and elements a probe counts.
+
 * ``ELEMENT_IDS`` -- the canonical, presence-oriented vocabulary used
   throughout YAML rules, probes, and ``BaseChecker`` accessors.  Singular,
   spec-aligned names.  *Document-level* and *component-level* checks use
@@ -81,6 +84,38 @@ class RuleResult:
     findings: tuple[Finding, ...] = ()
 
 
+@dataclass(frozen=True, kw_only=True)
+class ElementPattern:
+    """What an SPDX 3 element that the SBOM defines must be.
+
+    The same element must satisfy every condition; an empty one is not tested.
+    Properties are written as in
+    :meth:`.SbomAdapter.get_components_without_properties`.
+    """
+
+    types: tuple[str, ...] = ()
+    """SPDX 3 JSON type names; the element is of one of these classes or of a
+    subclass."""
+
+    has: tuple[str, ...] = ()
+    """The element has at least one of these properties."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class RelationshipPattern:
+    """Which SPDX 3 relationships of an element count.
+
+    All conditions must hold for the same relationship.
+    """
+
+    relationships: tuple[str, ...]
+    """SPDX 3 relationship types; one of them."""
+
+    target: ElementPattern | None = None
+    """What the element at the other end must be.  ``None``: any element, also
+    one that the SBOM imports, or a "none" individual."""
+
+
 # Canonical element-id vocabulary.  These strings appear verbatim in YAML
 # rules, on probe ``params``, and in SARIF ``rule.properties.elementId``.
 # Choose them carefully -- they are public contract.
@@ -110,8 +145,13 @@ DOCUMENT_ELEMENT_IDS: frozenset[str] = frozenset(
 )
 """Elements checked for presence on the SBOM as a whole."""
 
-NO_ASSERTION_ELEMENT_IDS: frozenset[str] = frozenset({"dependency_relationship"})
-"""Elements that are present also if stated as "no assertion", and for which the
-checker tells which components state that."""
+NO_ASSERTION_ELEMENT_IDS: frozenset[str] = frozenset(
+    {
+        "supplier",
+        "dependency_relationship",
+    }
+)
+"""Elements for which the checker tells which components state "no assertion".
+Only ``dependency_relationship`` is present all the same if so stated."""
 
 ELEMENT_IDS: frozenset[str] = COMPONENT_ELEMENT_IDS | DOCUMENT_ELEMENT_IDS

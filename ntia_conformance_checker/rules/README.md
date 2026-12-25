@@ -18,14 +18,15 @@ SPDX-License-Identifier: Apache-2.0
 
 Probes are few and general: each is one way to obtain and evaluate information,
 shared by many rules. A rule picks one in `probe` and gives it the names from the
-SPDX model in `params`. An unknown probe, param, kind, property or element type is
-an error when the file is loaded.
+SPDX model in `params`. An unknown probe, param, kind, property, element type or
+relationship type is an error when the file is loaded.
 
 | Probe | Passes when |
 | --- | --- |
 | `require_component_attribute` | every component has the element `attribute` |
 | `require_document_attribute` | the document has the element `attribute`; for `author`, `agent_types` (optional) says which authors count (see below) |
 | `require_property` | every component of `kind` has at least one of `properties`; blank and no-assertion values do not count |
+| `require_relationship` | every component of `kind` is the `from` end of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `target` (optional) says what the other end must be |
 | `require_document_property` | the document or its creation information has at least one of `properties` |
 | `require_any` | every component, or the document, passes at least one of `probes`; if they are about several kinds, every component of one of the kinds |
 
@@ -35,12 +36,14 @@ an error when the file is loaded.
 field"), and a `Tool` is not one; on SPDX 3, an agent in `createdBy` that the SBOM
 defines. Without it, any creator counts.
 
-`require_property` and `require_document_property` read
+`require_property`, `require_relationship` and `require_document_property` read
 SPDX 3 only, so the spec must set `sbom_specs: [spdx3]`; on SPDX 2 its rules are
 then `not-applicable`. A rule of another spec can have them in an
 [override for `spdx3`](#overrides-for-an-sbom-specification), or as its `probe` if
 it has an override for `spdx2`. Anything else is an error when the file is loaded.
-Properties are named as in SPDX 3.0.1 JSON, such as `software_packageVersion`.
+Properties and
+relationship types are named as in SPDX 3.0.1 JSON, such as `ai_typeOfModel`
+and `trainedOn`.
 
 A property can be `name@Type`, to consider only the values of one type, such as
 `createdBy@Organization`, which leaves out a person.
@@ -56,6 +59,23 @@ element counts, as nothing says that it is of the type.
 A name that every element or creation information has is an error, as asking for
 it checks nothing: `spdxId`, `type`, `creationInfo`, `created` and `specVersion`.
 
+`require_relationship` takes the pattern of a relationship:
+
+| Key | The relationship counts if |
+| --- | --- |
+| `relationships` | it has one of these types |
+| `target` | the element at the other end matches this pattern |
+
+The pattern of an element has at least one of these keys:
+
+| Key | The element matches if |
+| --- | --- |
+| `types` | it is of one of these types, or of a subclass |
+| `has` | it has at least one of these properties |
+
+All the keys must hold for the same relationship and the same element. An element
+must be defined in the SBOM to match, so an imported element or "none" does not.
+
 `require_any` takes at least two probes, but not another `require_any`:
 
 ```yaml
@@ -65,8 +85,8 @@ probe:
     probes:
       - name: require_property
         params: { kind: dataset, properties: [dataset_intendedUse] }
-      - name: require_property
-        params: { kind: dataset, properties: [dataset_datasetSize] }
+      - name: require_relationship
+        params: { kind: dataset, relationships: [hasDistributionArtifact] }
 ```
 
 All of them are about components, or all about the document. A
@@ -99,15 +119,17 @@ probe:
 
 What counts as a value:
 
-- `NoneElement` does not count where an agent is asked for, as `createdBy`,
+- `NoneElement` and `NoneLicense` count, as they state that there is none.
+  `NoneElement` does not count where an agent is asked for, as `createdBy`,
   `originatedBy` or `suppliedBy`: it is not an `Agent` and names no one (SPDX
   3.0.1 Core/Individuals/NoneElement).
 - An agent that the SBOM defines counts as the value of a property if it has a
-  name that is not blank or `NOASSERTION`.
-  `NOASSERTION` does not count as `software_copyrightText`.
+  name that is not blank or `NOASSERTION`. As the other end of a relationship,
+  any agent counts, unless `target` asks for its `name`, which then cannot be
+  `NOASSERTION` either. `NOASSERTION` does not count as `software_copyrightText`.
 - A reference to an element counts if the SBOM defines or imports the element,
-  whichever property has it, or if it is `SpdxOrganization`, by either of its
-  IRIs, which SPDX 3.0.1 defines (Core/Individuals).
+  whichever property or relationship has it, or if it is `SpdxOrganization`, by
+  either of its IRIs, which SPDX 3.0.1 defines (Core/Individuals).
 
 ### Accepting with an advisory
 
@@ -116,23 +138,43 @@ what passes with an advisory message, as it says little:
 
 ```yaml
 probe:
-  name: require_document_attribute
-  accept_with_advisory: [no_assertion]
-  params: { attribute: dependency_relationship }
+  name: require_relationship
+  accept_with_advisory: [no_assertion, imported]
+  params: { kind: component, relationships: [hasConcludedLicense] }
 ```
 
-| Value | A document passes with an advisory if | Without it |
+| Value | A component, or the document, passes with an advisory if | Without it |
 | --- | --- | --- |
-| `no_assertion` | an element states "no assertion" for it | it passes, without an advisory |
+| `no_assertion` | it is a component that the probe finds, and that states "no assertion" | it is missing the information |
 | `imported` | it passes the probe only because of elements that the SBOM imports | it passes, without an advisory |
 
 - There is one message for each value and rule. It names the rule, its
-  `element_description` and the elements, by name or else by ID, and does not
+  `element_description` and the components, by name or else by ID, and does not
   affect the verdict.
-- `no_assertion` fits a probe of the `attribute` `dependency_relationship`. A
-  dependency relationship to `NoAssertionElement`, or `NOASSERTION` in SPDX 2,
-  provides the element with or without it.
-- `imported` fits a probe of the `properties` of SPDX 3.
+- `no_assertion` also fits a probe of the `attribute`
+  `dependency_relationship`, on SPDX 2 too. A dependency relationship to
+  `NoAssertionElement`, or `NOASSERTION` in SPDX 2, provides the element with or
+  without it; the message names the elements that have one.
+- `no_assertion` also fits a `require_component_attribute` probe, itself or in a
+  `require_any`, of the `attribute` `supplier`. On SPDX 2, a component states it
+  with `NOASSERTION` in the field (SPDX 2.3.1 §7.5 "Package supplier field"); an
+  absent or empty field is still missing.
+- Elsewhere, "no assertion" is `NoAssertionElement`, `NoAssertionLicense`, a
+  text or a license expression of `NOASSERTION`, but not an agent of that name, in
+  one of the `properties` of the probe, or at the `to` end of one of its
+  `relationships`, whatever the `target` is. A blank or absent value is still
+  missing.
+- A property must allow the value: `suppliedBy` and `originatedBy` have agents,
+  and `NoAssertionElement` is not one, so on SPDX 3 no value of theirs, or of the
+  `attribute` `supplier`, is "no assertion".
+- Any other probe, and any with `imported`, must read SPDX 3 properties, or the relationships from a
+  component, itself or in a `require_any`; for `no_assertion`, those of a component.
+- It belongs to the rule's probe or an override, not to one of the `probes` of a
+  `require_any`.
+- If these are about [several kinds](#probes), the rule passes if every component
+  of one kind passes or is accepted. The messages are then about that kind only:
+  about none if a kind passes by itself, and otherwise about one that needs no
+  `no_assertion`, if there is one.
 
 ### Overrides for an SBOM specification
 
@@ -157,7 +199,8 @@ probe:
 - The list of components without the element, or the JSON key of a document
   element, takes what the rule finds, so every report agrees with the rule
   result. Rules whose `probe` reads the same `attribute` therefore have the same
-  override for a specification and the same params, and a `require_any`, or an
+  override for a specification, the same params and, for a component, the same
+  `accept_with_advisory`, and a `require_any`, or an
   override, that runs on it cannot read the `attribute`. If no rule with the
   override is evaluated, as at a maturity level below theirs, the list and the
   JSON key keep what the probe itself finds, as for an element that no rule is
@@ -191,4 +234,5 @@ with `kind: informational` and `level: none`.
 
 Only components reachable from the SBOM root are checked. If there is none of
 the kind, the rule is `not-applicable`, or `missing` if the kind is `system` or
-the SBOM has an unreachable one.
+the SBOM has an unreachable one. An element that a component is related to, by a
+`target`, counts as evidence whether or not it is reachable itself.

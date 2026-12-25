@@ -63,9 +63,9 @@ tool notifications); no rule provision maps to it.
 Acceptance = Literal["no_assertion", "imported"]
 """What a rule can accept with an advisory message, as it says little.
 
-* ``no_assertion`` -- an element states "no assertion" instead of a value.  A
-  ``dependency_relationship`` is present all the same; without this, there is
-  no message.
+* ``no_assertion`` -- a component states "no assertion" instead of a value.
+  Without it, the component is missing the information; a
+  ``dependency_relationship`` is present all the same, but there is no message.
 * ``imported`` -- the only evidence is an element that the SBOM imports, so its
   name and other properties are not in the SBOM.  Without it, the evidence
   counts and there is no message.
@@ -117,9 +117,9 @@ class ProbeRef:
     labels and report keys."""
 
     accept_with_advisory: tuple[Acceptance, ...] = ()
-    """What passes the probe with an advisory message; see :data:`Acceptance`.
-    For probes of the ``properties`` of SPDX 3, or that read an element in
-    :data:`~.model.NO_ASSERTION_ELEMENT_IDS`."""
+    """What passes the probe with an advisory message; see
+    :data:`Acceptance`.  For probes that have :attr:`sources`, or that read an
+    element in :data:`~.model.NO_ASSERTION_ELEMENT_IDS`."""
 
     @property
     def alternatives(self) -> tuple[ProbeRef, ...]:
@@ -131,6 +131,41 @@ class ProbeRef:
             ProbeRef(name=str(ref.get("name", "")), params=ref.get("params") or {})
             for ref in nested
             if isinstance(ref, dict) and isinstance(ref.get("params") or {}, dict)
+        )
+
+    @property
+    def sources(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The SPDX 3 properties, and the types of the relationships from it, of
+        which the probe requires a component, or the document, to have one."""
+        refs = self.alternatives
+        return (
+            tuple(p for ref in refs for p in ref.params.get("properties") or ()),
+            tuple(r for ref in refs for r in ref.params.get("relationships") or ()),
+        )
+
+    @property
+    def attributes(self) -> frozenset[str]:
+        """The elements that the probe, or a probe that it combines, reads."""
+        refs = self.alternatives
+        return frozenset(
+            str(ref.params["attribute"]) for ref in refs if "attribute" in ref.params
+        )
+
+    @property
+    def by_kind(self) -> tuple[ProbeRef, ...]:
+        """What the probe asks of each of its :attr:`component_kinds`: a
+        ``require_any`` of the probes about the kind.  This probe, if it is not
+        about several."""
+        kinds = self.component_kinds
+        if len(kinds) < 2:
+            return (self,)
+        groups: dict[tuple[str, ...], list[dict[str, Any]]] = {}
+        for ref in self.alternatives:
+            nested = {"name": ref.name, "params": ref.params}
+            groups.setdefault(ref.component_kinds, []).append(nested)
+        return tuple(
+            ProbeRef(name=self.name, params={"probes": probes})
+            for probes in groups.values()
         )
 
     @property

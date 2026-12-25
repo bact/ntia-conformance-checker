@@ -8,6 +8,8 @@ from collections.abc import Sequence
 
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
 
+from ntia_conformance_checker.model import RelationshipPattern
+
 from .adapter_interface import SbomAdapter
 
 
@@ -71,6 +73,14 @@ class NullAdapter(SbomAdapter):
         reachable_ids: set[str],
     ) -> list[tuple[str, str]]:
         return []
+
+    def get_components_without_relationships(
+        self, kind: str, pattern: RelationshipPattern, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        return []
+
+    def get_ids_with_no_assertion_for(self, attribute: str) -> set[str]:
+        return set()
 
     def document_declares(self, properties: Sequence[str]) -> bool:
         return False

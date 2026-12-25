@@ -2,7 +2,7 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the probes of SPDX 3 properties."""
+"""Tests for the probes of SPDX 3 properties and relationships."""
 
 from __future__ import annotations
 
@@ -15,12 +15,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from ntia_conformance_checker import RuleBasedChecker
+from ntia_conformance_checker import BSIChecker, RuleBasedChecker
 from ntia_conformance_checker.constants import SUPPORTED_COMPLIANCE_STANDARDS_DESC
+from ntia_conformance_checker.model import RelationshipPattern
 from ntia_conformance_checker.spec import ProbeRef
 from ntia_conformance_checker.spec_loader import SpecLoadError, load_spec
 
 if TYPE_CHECKING:
+    from ntia_conformance_checker.probes import CheckerProtocol
     from ntia_conformance_checker.spec import Spec
 
 DATA = Path(__file__).parent / "data"
@@ -71,14 +73,16 @@ def _drop(name: str) -> Edit:
     )
 
 
-def _spec(
+def _spec(  # pylint: disable=too-many-arguments
     tmp_path: Path,
     probe: str,
     params: str,
     sbom_specs: str = "[spdx3]",
     provision: str = "requirement",
+    *,
+    keys: str = "",
 ) -> Spec:
-    """Load a spec with one rule."""
+    """Load a spec with one rule; ``keys`` are more keys of its ``probe``."""
     path = tmp_path / "demo.yaml"
     path.write_text(
         f"""
@@ -90,7 +94,7 @@ rules:
     spec_category: c
     provision: {provision}
     competency_question: A?
-    probe: {{ name: require_{probe}, params: {{ {params} }} }}
+    probe: {{ name: require_{probe}, params: {{ {params} }}{keys and ", " + keys} }}
 """,
         encoding="utf-8",
     )
@@ -299,8 +303,11 @@ def test_any_property(
     assert _failing(checker) == failing
 
 
+PARENT = "kind: ai_model, relationships: [descendantOf]"
+LICENSE = "kind: ai_model, relationships: [hasDeclaredLicense]"
 LICENSING = "https://spdx.org/rdf/3.0.1/terms/ExpandedLicensing/"
 ALIASES = "https://spdx.org/rdf/3.0.1/terms/Licensing/"
+LISTED = "https://spdx.org/licenses/"
 
 
 def _expression(text: str) -> Edit:
@@ -309,6 +316,56 @@ def _expression(text: str) -> Edit:
         "expr",
         simplelicensing_licenseExpression=text,
     )
+
+
+@pytest.mark.parametrize(
+    ("params", "edits", "failing"),
+    [
+        ("kind: system, relationships: [contains, dependsOn]", [], []),
+        (PARENT, [], ["model"]),
+        (PARENT, [_link("app", "descendantOf", "model")], ["model"]),
+        (PARENT, [_link("model", "descendantOf", CORE + "NoneElement")], []),
+        (PARENT, [_link("model", "descendantOf", "dataset")], []),
+        (PARENT, [_link("model", "descendantOf", "ghost")], ["model"]),
+        (PARENT, [_link("model", "descendantOf", "model")], ["model"]),
+        (PARENT, [*IMPORTED, _link("model", "descendantOf", "imported")], []),
+        (LICENSE, [_link("model", "hasDeclaredLicense", "ghost")], ["model"]),
+        # A component that the root does not reach, and a file, which is none
+        (
+            PARENT,
+            [_link("model", "descendantOf", CORE + "NoAssertionElement")],
+            ["model"],
+        ),
+        (
+            LICENSE,
+            [_link("model", "hasDeclaredLicense", LICENSING + "NoneLicense")],
+            [],
+        ),
+        (
+            LICENSE,
+            [_expression("NOASSERTION"), _link("model", "hasDeclaredLicense", "expr")],
+            ["model"],
+        ),
+        *[
+            (LICENSE, [_link("model", "hasDeclaredLicense", LISTED + id_)], ["model"])
+            for id_ in ("", "NONE", "NOASSERTION", "MIT.html", "MIT.json", "a/MIT")
+        ],
+        # Not a license relationship
+        (PARENT, [_link("model", "descendantOf", LISTED + "MIT")], ["model"]),
+        (LICENSE, [_link("model", "hasDeclaredLicense", ALIASES + "None")], []),
+        (
+            LICENSE,
+            [_link("model", "hasDeclaredLicense", ALIASES + "NoAssertion")],
+            ["model"],
+        ),
+    ],
+)
+def test_relationships(
+    tmp_path: Path, params: str, edits: list[Edit], failing: list[str]
+) -> None:
+    """The component is at the given end, and the other end says something."""
+    checker = _check(tmp_path, "relationship", params, *edits)
+    assert _failing(checker) == failing
 
 
 TOOL = [_set("CreationInfo", createdUsing=[BASE + "tool"])]
@@ -507,6 +564,7 @@ def test_reports_tell_advisory_from_required_information(
 
 PROBES = [
     ("property", f"kind: component, {VERSION}"),
+    ("relationship", "kind: component, relationships: [contains]"),
     ("document_property", "properties: [createdUsing]"),
 ]
 
@@ -564,6 +622,18 @@ def test_element_id_does_not_widen_the_component_lists(tmp_path: Path) -> None:
     assert checker.compliant
 
 
+DEPENDS_ON = RelationshipPattern(relationships=("dependsOn",))
+
+
+def test_every_checker_has_the_accessors() -> None:
+    """A checker that is not rule-based can be read by the probes too."""
+    checker: CheckerProtocol = BSIChecker(str(AI), sbom_spec="spdx3")
+    model = [("Model", BASE + "model")]
+    assert checker.components_without_property("ai_model", ["comment"]) == model
+    assert checker.components_without_relationship("ai_model", DEPENDS_ON) == model
+    assert not checker.document_declares(["createdUsing"])
+
+
 @pytest.mark.parametrize(
     ("probe", "params", "message"),
     [
@@ -577,6 +647,8 @@ def test_element_id_does_not_widen_the_component_lists(tmp_path: Path) -> None:
         ("property", "kind: dataset, properties: [get_id]", "'get_id'"),
         ("property", "kind: dataset, properties: [spdxId, name]", r"\['spdxId'\]"),
         ("document_property", "properties: [creationInfo]", "every element has"),
+        ("relationship", "kind: x, relationships: [contains]", "kind must be"),
+        ("relationship", "kind: dataset, relationships: [CONTAINS]", "'CONTAINS'"),
         ("document_property", "properties: [suppliedBy]", "'suppliedBy'"),
     ],
 )

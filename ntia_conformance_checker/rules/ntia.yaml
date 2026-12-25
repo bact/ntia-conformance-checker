@@ -37,6 +37,17 @@ categories:
 rules:
   # ---- Data Fields (component-level) -----------------------------------
 
+  # NTIA 2021 IV. Minimum Elements > Data Fields: "Supplier refers to the
+  # originator or manufacturer of the software component". So on SPDX 3
+  # `originatedBy` counts as `suppliedBy` does, and so does an agent with a name
+  # that the component is `availableFrom`, "the additional supplier" (SPDX 3.0.1
+  # Core/Properties/originatedBy, Core/Properties/suppliedBy,
+  # Core/Vocabularies/RelationshipType). The first two only have agents as
+  # values, so one that the SBOM imports counts, with an advisory, as its name
+  # is not in the SBOM. `NoneElement` does not count: the element is "The name
+  # of an entity". Nor, for that reason, does "no assertion": on SPDX 2, a
+  # supplier of `NOASSERTION`, or an agent with that name (SPDX 2.3.1 §7.5
+  # "Package supplier field").
   - number: 1
     slug: ntia-component-supplier-missing
     spec_category: data-fields
@@ -50,6 +61,18 @@ rules:
     probe:
       name: require_component_attribute
       params: { attribute: supplier }
+      spdx3:
+        name: require_any
+        accept_with_advisory: [imported]
+        params:
+          probes:
+            - name: require_property
+              params: { kind: component, properties: [suppliedBy, originatedBy] }
+            - name: require_relationship
+              params:
+                kind: component
+                relationships: [availableFrom]
+                target: { types: [Agent], has: [name] }
     json_key: componentSuppliers
 
   - number: 2

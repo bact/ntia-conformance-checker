@@ -9,8 +9,10 @@ from collections.abc import Sequence
 
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
 
+from ntia_conformance_checker.model import RelationshipPattern
+
 _SPDX3_ONLY = (
-    "Cannot evaluate an SPDX 3 property on this SBOM; "
+    "Cannot evaluate an SPDX 3 property or relationship on this SBOM; "
     "limit the spec with sbom_specs: [spdx3]"
 )
 
@@ -37,6 +39,7 @@ def is_blank_string(value: object, noassertion: bool = False) -> bool:
     return not text or (noassertion and text == "NOASSERTION")
 
 
+# pylint: disable-next=too-many-public-methods
 class SbomAdapter(ABC):
     """Abstract base class defining the standard interface for all SBOM adapters."""
 
@@ -199,6 +202,30 @@ class SbomAdapter(ABC):
         """
         raise ValueError(_SPDX3_ONLY)
 
+    def get_components_without_relationships(
+        self, kind: str, pattern: RelationshipPattern, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve components of a kind that are in no relationship of a pattern.
+
+        A relationship counts if its other end is another element, which the
+        document defines or imports, or a "none" individual, and not a
+        no-assertion value. Only an element that the document defines can match
+        ``pattern.target``.
+
+        Args:
+            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
+            pattern: The relationships that count, seen from the component.
+            reachable_ids: IDs of the components to check.
+
+        Returns:
+            list[tuple[str, str]]: (component_name, spdx_id) of each component.
+
+        Raises:
+            ValueError: If the SBOM is not SPDX 3.
+        """
+        raise ValueError(_SPDX3_ONLY)
+
     def get_element_names(self) -> dict[str, str]:
         """
         Get the names of the elements that the SBOM defines.
@@ -208,6 +235,42 @@ class SbomAdapter(ABC):
                 out.
         """
         return {}
+
+    def get_ids_with_no_assertion(
+        self, properties: Sequence[str], relationships: Sequence[str]
+    ) -> set[str]:
+        """
+        Retrieve the components that state "no assertion" for some information.
+
+        Args:
+            properties: SPDX 3 properties, as in
+                :meth:`get_components_without_properties`.
+            relationships: SPDX 3 relationship types.
+
+        Returns:
+            set[str]: SPDX ID of each component with a no-assertion value in
+                one of the properties, or at the ``to`` end of one of the
+                relationships. A blank or absent value is not one, nor is one
+                that the property does not allow.
+
+        Raises:
+            ValueError: If the SBOM is not SPDX 3.
+        """
+        raise ValueError(_SPDX3_ONLY)
+
+    @abstractmethod
+    def get_ids_with_no_assertion_for(self, attribute: str) -> set[str]:
+        """
+        Retrieve the components that state "no assertion" for an element.
+
+        Args:
+            attribute: A component element id in
+                :data:`~ntia_conformance_checker.model.NO_ASSERTION_ELEMENT_IDS`.
+
+        Returns:
+            set[str]: SPDX ID of each component. A blank or absent value is not
+                a statement.
+        """
 
     def without_imported(self) -> "SbomAdapter":
         """

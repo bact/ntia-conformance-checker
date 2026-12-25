@@ -3,30 +3,33 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Probes of SPDX 3 properties.
+"""Probes of SPDX 3 properties and relationships.
 
 Each probe is one general way to obtain and evaluate information, which many
 rules share. A rule gives it the SPDX names, so a new requirement needs no new
-probe. They let a rule say which SPDX 3 property one kind of
+probe. They let a rule say which SPDX 3 property or relationship one kind of
 component must have, such as ``ai_typeOfModel`` on an AI model.  A spec that
 uses them must cover SPDX 3 only (``sbom_specs: [spdx3]``).
 
-Property and type names are those of SPDX 3.0.1 JSON, and are checked against the
-model bindings when a spec is loaded. ``name@Type`` asks for a value of that type
-or of a subclass, such as ``createdBy@Organization``, and ``name@!Type`` for one
-that is not, such as ``createdBy@!SoftwareAgent``.
+Property, relationship and type names are those of SPDX 3.0.1 JSON, and are
+checked against the model bindings when a spec is loaded. ``name@Type`` asks for
+a value of that type or of a subclass, such as ``createdBy@Organization``, and
+``name@!Type`` for one that is not, such as ``createdBy@!SoftwareAgent``.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeAlias
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeAlias
 
 from spdx_python_model.bindings import v3_0_1 as spdx3
 
-from ..model import Finding
+from ..model import ElementPattern, Finding, RelationshipPattern
 from ..spdx3_utils import (
     SPDX3_KIND_CLASSES,
+    SPDX3_RELATIONSHIP_TYPES,
     get_spdx3_concrete_classes,
+    get_spdx3_element_types,
     get_spdx3_property_names,
     get_spdx3_range_classes,
     split_spdx3_path_segment,
@@ -34,7 +37,7 @@ from ..spdx3_utils import (
 from ._registry import CheckerProtocol, probe
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping
+    from collections.abc import Collection, Iterable
 
 
 # Names that every element or creation information has in SPDX 3 JSON (minimum
@@ -44,6 +47,11 @@ if TYPE_CHECKING:
 _ALWAYS_PRESENT = frozenset(
     {"created", "creationInfo", "spdxId", "specVersion", "type"}
 )
+
+# The keys of the patterns that require_relationship takes; the probe has those of
+# a relationship as params.
+_RELATIONSHIP_KEYS = frozenset({"relationships", "target"})
+_ELEMENT_KEYS = frozenset({"types", "has"})
 
 Classes: TypeAlias = "Collection[type[spdx3.SHACLObject]]"
 
@@ -90,6 +98,30 @@ def _check_list(params: Mapping[str, object], key: str) -> list[object]:
     if not isinstance(items, (list, tuple)) or not items:
         raise ValueError(f"{key} must be a non-empty list; got {items!r}")
     return list(items)
+
+
+def _check_names(
+    params: Mapping[str, object], key: str, allowed: frozenset[str]
+) -> list[str]:
+    """
+    Check a param that lists SPDX 3 names.
+
+    Args:
+        params: The params of a rule's probe.
+        key: The param.
+        allowed: The names that it can have.
+
+    Returns:
+        list[str]: The names.
+
+    Raises:
+        ValueError: If it is not a list of at least one such name.
+    """
+    names = _check_list(params, key)
+    unknown = [n for n in names if not isinstance(n, str) or n not in allowed]
+    if unknown:
+        raise ValueError(f"{key} has unknown SPDX 3 names: {unknown!r}")
+    return [str(name) for name in names]
 
 
 def _check_properties(params: Mapping[str, object], key: str, classes: Classes) -> None:
@@ -168,6 +200,91 @@ def _check_range(where: str, segment: str, classes: Classes) -> None:
         raise ValueError(f"{where}, but every value of {name!r} is of that type")
 
 
+def _check_keys(pattern: object, allowed: frozenset[str]) -> Mapping[str, object]:
+    """
+    Check that a pattern is a mapping, and leave out the keys without a value.
+
+    Args:
+        pattern: The pattern.
+        allowed: The keys that it can have.
+
+    Returns:
+        Mapping[str, object]: The keys and values.
+
+    Raises:
+        ValueError: If it is not a mapping, is empty, or has an unknown key.
+    """
+    if not isinstance(pattern, Mapping):
+        raise ValueError(f"must be a mapping; got {pattern!r}")
+    unknown = [key for key in pattern if key not in allowed]
+    if unknown:
+        raise ValueError(f"unknown keys {unknown!r}; use {sorted(allowed)!r}")
+    given = {key: value for key, value in pattern.items() if value is not None}
+    if not given:
+        raise ValueError(f"must have at least one of {sorted(allowed)!r}")
+    return given
+
+
+def _check_element_pattern(pattern: object) -> None:
+    """
+    Check the pattern of the element at the other end of a relationship.
+
+    Args:
+        pattern: The pattern; see :func:`require_relationship`.
+
+    Raises:
+        ValueError: If it is not a mapping of known keys, or is empty; a type is
+            not that of an SPDX 3 element; or no element of these types can
+            have one of the properties.
+    """
+    given = _check_keys(pattern, _ELEMENT_KEYS)
+    types = get_spdx3_element_types()
+    names = ["Element"]
+    if "types" in given:
+        names = _check_names(given, "types", frozenset(types))
+    classes = get_spdx3_concrete_classes(*(types[name] for name in names))
+    if "has" in given:
+        _check_properties(given, "has", classes)
+
+
+def _check_relationship_pattern(pattern: object) -> None:
+    """
+    Check the pattern of a relationship.
+
+    Args:
+        pattern: The pattern; see :func:`require_relationship`.
+
+    Raises:
+        ValueError: If it is not a mapping of known keys, a relationship type
+            is unknown, or ``target`` is not valid.
+    """
+    given = _check_keys(pattern, _RELATIONSHIP_KEYS)
+    _check_names(given, "relationships", SPDX3_RELATIONSHIP_TYPES)
+    if "target" in given:
+        try:
+            _check_element_pattern(given["target"])
+        except ValueError as err:
+            raise ValueError(f"target: {err}") from err
+
+
+def _element_pattern(pattern: Mapping[str, Any]) -> ElementPattern:
+    """Make an element pattern from one that :func:`_check_element_pattern` accepts."""
+    return ElementPattern(
+        types=tuple(pattern.get("types") or ()),
+        has=tuple(pattern.get("has") or ()),
+    )
+
+
+def _relationship_pattern(pattern: Mapping[str, Any]) -> RelationshipPattern:
+    """Make a relationship pattern from one that
+    :func:`_check_relationship_pattern` accepts."""
+    target = pattern.get("target")
+    return RelationshipPattern(
+        relationships=tuple(pattern["relationships"]),
+        target=_element_pattern(target) if target else None,
+    )
+
+
 def _check_property_params(params: Mapping[str, object]) -> None:
     """
     Check the params of :func:`require_property`.
@@ -181,6 +298,22 @@ def _check_property_params(params: Mapping[str, object]) -> None:
     """
     classes = SPDX3_KIND_CLASSES[_check_kind(params)]
     _check_properties(params, "properties", classes)
+
+
+def _check_relationship_params(params: Mapping[str, object]) -> None:
+    """
+    Check the params of :func:`require_relationship`.
+
+    Args:
+        params: The params of a rule's probe.
+
+    Raises:
+        ValueError: If ``kind`` is unknown, or the other params are not a valid
+            pattern of a relationship.
+    """
+    _check_kind(params)
+    pattern = {key: value for key, value in params.items() if key != "kind"}
+    _check_relationship_pattern(pattern)
 
 
 def _check_document_params(params: Mapping[str, object]) -> None:
@@ -232,6 +365,49 @@ def require_property(
         Finding: One for each component that has none of the properties.
     """
     for name, spdx_id in checker.components_without_property(kind, properties):
+        yield Finding(component_id=spdx_id, component_name=name)
+
+
+@probe("require_relationship", validate=_check_relationship_params, spdx3_only=True)
+def require_relationship(
+    checker: CheckerProtocol,
+    *,
+    kind: str,
+    relationships: list[str],
+    target: dict[str, Any] | None = None,
+) -> Iterable[Finding]:
+    """Require every component of ``kind`` to be in one of ``relationships``.
+
+    A relationship counts if its other end is another element that the document
+    defines or imports. ``NoneElement`` and ``NoneLicense`` count too, as they
+    state that there is none; no-assertion values do not.
+
+
+    The params but ``kind`` are the pattern of a relationship, and ``target`` is
+    the pattern of the element at the other end, with at least one of the keys:
+
+    * ``types``: SPDX 3 type names, e.g. ``["software_File"]``; the element is
+      of one of them, or of a subclass.
+    * ``has``: properties as in :func:`require_property`, e.g.
+      ``["contentType"]``; the element has at least one of them.
+
+    All conditions must hold for the same relationship and the same element.
+    With ``target``, the element must be defined in the document: an imported
+    element and the none individuals do not count then, as nothing says what
+    they are or have.
+
+    Args:
+        checker: the running checker instance.
+        kind: a key of
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`.
+        relationships: SPDX 3 relationship types, e.g. ``["dependsOn"]``.
+        target: the pattern of the element at the other end.
+
+    Yields:
+        Finding: One for each component that is in none of the relationships.
+    """
+    pattern = _relationship_pattern({"relationships": relationships, "target": target})
+    for name, spdx_id in checker.components_without_relationship(kind, pattern):
         yield Finding(component_id=spdx_id, component_name=name)
 
 

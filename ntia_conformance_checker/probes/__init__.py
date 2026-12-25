@@ -13,7 +13,7 @@ calls them and collects :class:`Finding` objects.
 Importing :mod:`ntia_conformance_checker.probes` registers every built-in
 probe as a side effect.  See :file:`probes/presence.py` for the canonical
 two-probe vocabulary that covers all current NTIA + FSCT active rules,
-:file:`probes/spdx3.py` for probes of SPDX 3 properties, and
+:file:`probes/spdx3.py` for probes of SPDX 3 properties and relationships, and
 :file:`probes/alternatives.py` for ``require_any``, which combines probes.
 """
 

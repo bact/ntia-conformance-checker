@@ -167,6 +167,10 @@ def _accept(probe: str, value: str) -> str:
     return probe.replace(", params:", f", accept_with_advisory: {value}, params:", 1)
 
 
+DEPENDENCIES = ATTRIBUTE.format("document", "dependency_relationship", "")
+ANY_DEPENDENCY = (
+    f"{{ name: require_any, params: {{ probes: [{DEPENDENCIES}, {DEPENDENCIES}] }} }}"
+)
 SPDX3_ONLY = ", sbom_specs: [spdx3]"
 SPDX2_ONLY = ", sbom_specs: [spdx2]"
 ABOUT = "the override for 'spdx3' is about {0!r}, but the probe is about {1!r}"
@@ -278,6 +282,18 @@ _REJECTED = {
             "[imported, imported]": "of distinct",
         }.items()
     },
+    "accept in a probe without sources": (
+        _probe("component", "name", ACCEPT % "no_assertion"),
+        _author(),
+        "",
+        "accept_with_advisory needs a probe of SPDX 3 properties, of the ",
+    ),
+    "accept an imported attribute": (
+        _supplier(ACCEPT % "imported"),
+        _author(),
+        "",
+        "accept_with_advisory: only no_assertion fits this attribute",
+    ),
     **{
         f"agent_types {types} of {attribute}": (
             _probe("document", attribute).replace(
@@ -295,17 +311,29 @@ _REJECTED = {
             ("timestamp", "[Person]", "needs the attribute 'author'"),
         )
     },
-    "accept no assertion of the document": (
-        _author(f"spdx3: {_accept(DOCUMENT % 'createdBy', '[no_assertion]')}"),
-        _supplier(),
-        "",
-        "accept_with_advisory: only imported fits these properties",
-    ),
     "same element, another type of agent": (
         _author().replace(" }", ", agent_types: [Person] }", 1),
         _author(),
         "",
-        "rule 'demo-b' reads 'author' too, with other params",
+        "rule 'demo-b' reads 'author' too, with other params or another accept_with",
+    ),
+    "accept in a require_any of the document": (
+        f"probe: {_accept(ANY_DEPENDENCY, '[no_assertion]')}",
+        _supplier(),
+        "",
+        "accept_with_advisory needs a probe of SPDX 3 properties, of the ",
+    ),
+    "same element, another acceptance": (
+        _supplier(ACCEPT % "no_assertion"),
+        _supplier(),
+        "",
+        "rule 'demo-b' reads 'supplier' too, with other params or another accept_with",
+    ),
+    "accept no assertion of the document": (
+        _author(f"spdx3: {_accept(DOCUMENT % 'createdBy', '[no_assertion]')}"),
+        _supplier(),
+        "",
+        "accept_with_advisory: no_assertion needs a probe of components",
     ),
     "accept imported dependencies": (
         _probe("document", "dependency_relationship", ACCEPT % "imported"),
@@ -573,9 +601,17 @@ TOOL: list[Edit] = [
 ]
 NONE_ELEMENT = TERMS + "Core/NoneElement"
 NO_ASSERTION = TERMS + "Core/NoAssertionElement"
+NO_LICENSE = TERMS + "ExpandedLicensing/NoAssertionLicense"
+NO_LICENSE_ALIAS = TERMS + "Licensing/NoAssertion"
+SPDX_ORG = TERMS + "Core/SpdxOrganization"
 SPDX_ORG_ALIAS = "https://spdx.org/"
+ORG = "https://spdx.org/spdxdocs/Organization1-cb617656-1023-45e7-84c7-a9311644337b"
 PERSON = "https://spdx.org/spdxdocs/Person1-1000e6a2-0229-4875-baa7-c99be213b6e1"
 FILE = "https://spdx.org/spdxdocs/File1-d029fccb-7ee9-42be-a445-5e2066db0de8"
+LIB = "https://example.com/lib"
+NTIA_SUPPLIER = {"ntia": "DF-001"}
+FSCT_SUPPLIER = {"fsct3": "COMP-003"}
+SUPPLIED_BY = NTIA_SUPPLIER | FSCT_SUPPLIER
 NTIA_AUTHOR = {"ntia": "DF-006"}
 FSCT_AUTHOR = {"fsct3": "META-001"}
 CREATED_BY = NTIA_AUTHOR | FSCT_AUTHOR
@@ -585,14 +621,89 @@ IMPORTED_ONLY = (
     "given only by an element that the SBOM imports, whose name is not in this "
     "document and was not verified"
 )
+# The fixture without a supplier or originator, without licenses, and without
+# relationships to parts.
+no_suppliers = _set(PACKAGE, suppliedBy=None, originatedBy=None)
 no_parts = _drop("contains")
+FROM_UNKNOWN = [no_suppliers, _link("availableFrom", NO_ASSERTION)]
+# A second component, that misses all but its name and version.
+WITH_LIB = [
+    _add("software_Package", spdxId=LIB, name="lib", software_packageVersion="1"),
+    _link("contains", LIB),
+]
+
+
+def _supplied(supplier: str) -> Edit:
+    """Set the supplier of the dataset, and no originator."""
+    return _set(PACKAGE, suppliedBy=supplier, originatedBy=None)
+
+
+def _available(name: str | None, type_: str = "Organization") -> list[Edit]:
+    """Make the dataset available from an agent only."""
+    agent = _add(type_, **({"name": name} if name else {}))
+    return [no_suppliers, agent, _link("availableFrom", UNDEFINED)]
 
 
 # The fixture: the Organization is supplier and originator, the author is the
 # Person, and the dataset, which is the root, has a declared and a concluded
 # license. case: (rules, edits, whether they pass, end of the advisory)
 CASES: list[tuple[dict[str, str], list[Edit], bool, str]] = [
+    (SUPPLIED_BY, [_supplied(UNDEFINED)], False, ""),
+    (SUPPLIED_BY, [_set("Organization", name=None)], False, ""),
+    (SUPPLIED_BY, [no_suppliers], False, ""),
+    (SUPPLIED_BY, [_supplied(NONE_ELEMENT)], False, ""),
+    (SUPPLIED_BY, [_supplied(SPDX_ORG)], True, ""),
+    (SUPPLIED_BY, [_supplied(SPDX_ORG_ALIAS)], True, ""),
+    # No assertion
+    (SUPPLIED_BY, [_supplied(NO_ASSERTION)], False, ""),
+    (SUPPLIED_BY, [_supplied(NO_LICENSE)], False, ""),
+    (SUPPLIED_BY, [_supplied(NO_LICENSE_ALIAS)], False, ""),
+    (SUPPLIED_BY, [_set("Organization", name="NOASSERTION")], False, ""),
+    (NTIA_SUPPLIER, FROM_UNKNOWN, False, ""),
+    (FSCT_SUPPLIER, FROM_UNKNOWN, True, f"{NOT_KNOWN}: {DATASET}"),
+    # The originator is a supplier for NTIA only
+    (NTIA_SUPPLIER, [_set(PACKAGE, suppliedBy=None)], True, ""),
+    (FSCT_SUPPLIER, [_set(PACKAGE, suppliedBy=None)], False, ""),
+    (NTIA_SUPPLIER, [_set(PACKAGE, suppliedBy=NO_ASSERTION)], True, ""),
+    (
+        NTIA_SUPPLIER,
+        [_set(PACKAGE, suppliedBy=None, originatedBy=[NONE_ELEMENT])],
+        False,
+        "",
+    ),
+    # Another supplier
+    (SUPPLIED_BY, _available("Shop"), True, ""),
+    (SUPPLIED_BY, _available(None), False, ""),
+    (SUPPLIED_BY, _available("NOASSERTION"), False, ""),
+    (SUPPLIED_BY, _available("Shop", "Tool"), False, ""),
+    (SUPPLIED_BY, [no_suppliers, _link("availableFrom", NONE_ELEMENT)], False, ""),
+    (SUPPLIED_BY, [no_suppliers, _link("availableFrom", SPDX_ORG)], False, ""),
+    (
+        SUPPLIED_BY,
+        [no_suppliers, imported, _link("availableFrom", UNDEFINED)],
+        False,
+        "",
+    ),
+    (
+        SUPPLIED_BY,
+        [no_suppliers, _link("availableFrom", ORG), _set(PACKAGE, suppliedBy=None)],
+        True,
+        "",
+    ),
     # Imported
+    (
+        SUPPLIED_BY,
+        [_supplied(UNDEFINED), imported],
+        True,
+        f"{IMPORTED_ONLY}: {DATASET}",
+    ),
+    (
+        SUPPLIED_BY,
+        [_supplied(UNDEFINED), imported, _link("availableFrom", ORG)],
+        True,
+        "",
+    ),
+    (NTIA_SUPPLIER, [_set(PACKAGE, suppliedBy=UNDEFINED), imported], True, ""),
     (CREATED_BY, [_set("CreationInfo", createdBy=[UNDEFINED])], False, ""),
     (
         CREATED_BY,
@@ -635,6 +746,10 @@ def _advisory(rule_id: str, advisory: str) -> str:
 
 
 # What the JSON report says of the element of each rule.
+_LISTS = {
+    "DF-001": "componentSuppliers",
+    "COMP-003": "componentSuppliers",
+}
 _FLAGS = {
     "DF-005": "dependencyRelationshipsProvided",
     "COMP-006": "dependencyRelationshipsProvided",
@@ -674,7 +789,8 @@ def test_standards_on_spdx3(  # pylint: disable=too-many-arguments,too-many-posi
     missing = [r["id"] for r in report["ruleResults"] if r["outcome"] == "missing"]
     assert [rule_id.split("-", 2)[2] for rule_id in missing] == [rule][passes:]
     assert checker.compliant is passes
-    assert report[_FLAGS[rule]] is passes
+    stated = report.get(_FLAGS.get(rule, "")), report.get(_LISTS.get(rule, ""))
+    assert (stated[0] if rule in _FLAGS else stated[1]["allProvided"]) is passes
 
     messages = [m.validation_message for m in checker.conformance_messages]
     checker.print_table_output()
@@ -690,3 +806,53 @@ def test_standards_on_spdx3(  # pylint: disable=too-many-arguments,too-many-posi
     assert message in unescape(checker.output_html())
     assert message in json.dumps(report, ensure_ascii=False).replace('\\"', '"')
     assert [r["message"]["text"] for r in sarif if r["level"] == "note"] == [message]
+
+
+TOOL_WITH_ID = (
+    "{ name: require_relationship, params: { kind: component, relationships: "
+    "[usesTool], target: { types: [Tool], has: [%s] } } }"
+)
+UNNAMED = [
+    *WITH_LIB,
+    _set("software_Package", name=None, software_copyrightText="NOASSERTION"),
+]
+_level = _set(PACKAGE, supportLevel=["noAssertion"])
+_named = _set("Organization", name="NOASSERTION")
+
+
+@pytest.mark.parametrize(
+    ("probe", "edits", "names"),
+    [
+        (PROPERTY % "software_copyrightText", UNNAMED, LIB),
+        (PROPERTY % "supportLevel", [_level], DATASET),
+        # Neither an agent nor the name of an element is "no assertion"
+        (PROPERTY % "originatedBy", [_set(PACKAGE, originatedBy=[NO_ASSERTION])], None),
+        (PROPERTY % "suppliedBy", [_named], None),
+        *[
+            (
+                TOOL_WITH_ID % prop,
+                [_add("Tool", name="NOASSERTION"), _link("usesTool", UNDEFINED)],
+                names,
+            )
+            for prop, names in (("externalIdentifier", None), ("name", ""))
+        ],
+        (PROPERTY % "name", [_set(PACKAGE, name="NOASSERTION")], ""),
+    ],
+)
+def test_no_assertion_in_any_probe(
+    tmp_path: Path, probe: str, edits: list[Edit], names: str | None
+) -> None:
+    """No assertion is found where the probe looks for a value, if the property
+    allows it; a component without a name is called by its ID."""
+    spec = _load(tmp_path, _supplier(f"spdx3: {_accept(probe, '[no_assertion]')}"))
+    sbom = json.loads(SPDX3.read_text(encoding="utf-8"))
+    for edit in edits:
+        edit(sbom["@graph"])
+    path = tmp_path / "sbom.json"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    checker = RuleBasedChecker(str(path), compliance=spec, sbom_spec="spdx3")
+    assert checker.table_elements == [("A?", names is not None), ("B?", True)]
+    messages = [m.validation_message for m in checker.conformance_messages]
+    expected = f"Advisory: demo-a {NOT_KNOWN} (SBOM-DEMO-C-001), for these "
+    expected += f"components: {names}."
+    assert messages == [expected][: bool(names)]

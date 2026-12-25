@@ -153,6 +153,24 @@ def _as_list(value: Any) -> list[Any]:
     return list(value or [])
 
 
+def _is_no_assertion(value: object) -> bool:
+    """
+    Check whether an SPDX 3 property value or reference is a no-assertion value.
+
+    Args:
+        value: The value: a string, an IRI or an object.
+
+    Returns:
+        bool: True for a no-assertion individual, a text of ``NOASSERTION``, and
+            a license expression with that text, but not for an element with
+            that name. A blank value says nothing, so it is not one.
+    """
+    if isinstance(value, spdx3.simplelicensing_LicenseExpression):
+        text = value.simplelicensing_licenseExpression
+        return is_blank_license_expression(value) and not _is_blank(text)
+    return not _is_blank(value) and _is_blank_ref(value)
+
+
 def _is_stated(value: object, noassertion: bool = False) -> bool:
     """
     Check whether an SPDX 3 property value says something.

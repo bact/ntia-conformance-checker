@@ -4,7 +4,7 @@
 
 """SPDX 3.x specific data extraction adapter."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from functools import cached_property
 from typing import Any, Union
 
@@ -18,6 +18,7 @@ from ntia_conformance_checker.graph_utils import (
     _collect_spdx3_known_and_package_ids,
     get_spdx3_root_ids,
 )
+from ntia_conformance_checker.model import ElementPattern, RelationshipPattern
 from ntia_conformance_checker.spdx3_utils import (
     SPDX3_INDIVIDUAL_ALIASES,
     SPDX3_INDIVIDUAL_ELEMENT_IRIS,
@@ -25,8 +26,10 @@ from ntia_conformance_checker.spdx3_utils import (
     SPDX3_NONE_AND_NOASSERTION_IRIS,
     get_all_packages,
     get_spdx3_element_id,
+    get_spdx3_element_types,
     get_spdx3_object_properties,
     iter_objects_with_property,
+    iter_relationship_objects_by_type,
     iter_relationships_by_type,
     split_spdx3_path_segment,
 )
@@ -37,10 +40,16 @@ from .spdx3_values import (
     _get_value,
     _is_blank,
     _is_blank_ref,
+    _is_no_assertion,
     _is_stated,
     _local_name,
     is_blank_license_expression,
 )
+
+# Element ids to the properties and the relationships that state them.
+_NO_ASSERTION_SOURCES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "supplier": (("suppliedBy",), ()),
+}
 
 # Properties for which the checker reads NOASSERTION as no value.
 _NOASSERTION_PROPERTIES = frozenset(
@@ -70,6 +79,7 @@ def _is_model(package: spdx3.software_Package) -> bool:
     return "application" not in purposes or "model" in purposes
 
 
+# pylint: disable-next=too-many-public-methods
 class Spdx3Adapter(SbomAdapter):
     """Adapter for extracting data from SPDX 3.x documents."""
 
@@ -338,10 +348,14 @@ class Spdx3Adapter(SbomAdapter):
 
         Returns:
             bool: True if a value says something (see ``_has_value``), and is not
-                ``NOASSERTION`` for one of ``_NOASSERTION_PROPERTIES``.
+                ``NOASSERTION`` for one of ``_NOASSERTION_PROPERTIES`` or the
+                name of an agent.
         """
         name, _ = split_spdx3_path_segment(prop)
-        return self._has_value(obj, prop, name in _NOASSERTION_PROPERTIES)
+        noassertion = name in _NOASSERTION_PROPERTIES or (
+            name == "name" and isinstance(obj, spdx3.Agent)
+        )
+        return self._has_value(obj, prop, noassertion)
 
     def _has_value(self, obj: object, segment: str, noassertion: bool) -> bool:
         """
@@ -394,12 +408,101 @@ class Spdx3Adapter(SbomAdapter):
         """Check if an object states one of some properties; see ``_has_property``."""
         return any(self._has_property(obj, prop) for prop in properties)
 
+    def _links(
+        self, rel_types: Sequence[str]
+    ) -> Iterator[tuple[spdx3.Relationship, str, str]]:
+        """
+        Get the ends of the relationships of some types.
+
+        Args:
+            rel_types: SPDX 3 relationship types.
+
+        Yields:
+            tuple[spdx3.Relationship, str, str]: A relationship, its ``from``
+                ID and one of its ``to`` IDs.
+        """
+        for rel_type in rel_types:
+            for rel, from_id, to_ids in iter_relationship_objects_by_type(
+                self.object_set, rel_type
+            ):
+                for to_id in to_ids:
+                    yield rel, from_id, to_id
+
+    def _says_something(self, from_id: str, to_id: str) -> bool:
+        """Check if a relationship is between two different elements that say
+        something; see ``_refers_to_something``."""
+        return (
+            from_id != to_id
+            and self._refers_to_something(from_id)
+            and self._refers_to_something(to_id)
+        )
+
+    def _matches(self, spdx_id: str, pattern: ElementPattern) -> bool:
+        """
+        Check if an element matches a pattern.
+
+        Args:
+            spdx_id: The ID of the element.
+            pattern: What it must be.
+
+        Returns:
+            bool: True if the document defines the element and it satisfies
+                every condition. Nothing says what an imported element or a none
+                individual is, so they match no pattern.
+        """
+        element = self.object_set.find_by_id(spdx_id)
+        types = get_spdx3_element_types()
+        classes = tuple(types[name] for name in pattern.types or ("Element",))
+        return isinstance(element, classes) and (
+            not pattern.has or self._has_any_property(element, pattern.has)
+        )
+
+    def get_components_without_relationships(
+        self, kind: str, pattern: RelationshipPattern, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        """Retrieve components that are not in a relationship of a pattern."""
+        target = pattern.target
+        related_ids = {
+            from_id
+            for _, from_id, to_id in self._links(pattern.relationships)
+            if self._says_something(from_id, to_id)
+            and (target is None or self._matches(to_id, target))
+        }
+        return [
+            entry
+            for entry in self.get_components_of_kind(kind, reachable_ids)
+            if entry[1] not in related_ids
+        ]
+
     def get_element_names(self) -> dict[str, str]:
         return {
             get_spdx3_element_id(element): element.name.strip()
             for element in self.object_set.foreach_type(spdx3.Element)
             if isinstance(element.name, str) and not _is_blank(element.name)
         }
+
+    def get_ids_with_no_assertion(
+        self, properties: Sequence[str], relationships: Sequence[str]
+    ) -> set[str]:
+        names = {split_spdx3_path_segment(prop)[0] for prop in properties}
+        # No object property of a package, such as suppliedBy, which takes an Agent,
+        # allows a no-assertion individual (SPDX 3.0.1 Core/Properties/suppliedBy,
+        # Core/Individuals/NoAssertionElement)
+        names.difference_update(get_spdx3_object_properties())
+        ids = {
+            get_spdx3_element_id(package)
+            for package in get_all_packages(self.object_set)
+            for name in names
+            if any(map(_is_no_assertion, _as_list(_get_value(package, name))))
+        }
+        return ids | {
+            from_id
+            for _, from_id, to_id in self._links(relationships)
+            if any(map(_is_no_assertion, (to_id, self.object_set.find_by_id(to_id))))
+        }
+
+    def get_ids_with_no_assertion_for(self, attribute: str) -> set[str]:
+        return self.get_ids_with_no_assertion(*_NO_ASSERTION_SOURCES[attribute])
 
     def document_declares(self, properties: Sequence[str]) -> bool:
         creation_info = getattr(self.spdx3_doc, "creationInfo", None)

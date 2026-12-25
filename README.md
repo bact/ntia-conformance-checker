@@ -91,22 +91,44 @@ Where the FSCT3 checks differ from FSCT3 "minimum expected":
 `fsct3` requires a unique identifier (FSCT 3rd ed. §2.2.2.4 "Unique
 Identifier").
 
-On an SPDX 3 SBOM, `ntia` and `fsct3` read this more exactly than on SPDX 2:
+On an SPDX 3 SBOM, `ntia` and `fsct3` read some of these more exactly than
+on SPDX 2:
 
+- Supplier: `suppliedBy` must be an agent that the SBOM defines, with a name
+  that is not blank or `NOASSERTION`, or one that it imports. A defined agent
+  with such a name also counts at the other end of an `availableFrom`
+  relationship from the component, "the additional supplier" (SPDX 3.0.1
+  Core/Vocabularies/RelationshipType). For `ntia` only, `originatedBy` counts as
+  `suppliedBy` does: "Supplier refers to the originator or manufacturer of the
+  software component" (NTIA 2021 IV. Minimum Elements > Data Fields).
 - Author: one `createdBy` must be an agent that the SBOM defines, with a name
   that is not blank or `NOASSERTION`, or one that it imports. A tool
   (`createdUsing`) does not count, nor, for `fsct3`, a `SoftwareAgent` (FSCT 3rd
   ed. §2.2.1.1 "Author Name": "not the tool"; for `ntia`, the reading of this
   checker).
-- It cannot be `NoneElement`, `NoAssertionElement`, or an IRI that the SBOM
-  neither defines nor imports. If it is only an imported agent, an advisory
-  message says that its name is not in the document and was not verified.
+- Neither can be `NoneElement`, `NoAssertionElement`, or an IRI that the SBOM
+  neither defines nor imports. If a supplier or the author is only an imported
+  agent, an advisory message says that its name is not in the document and was
+  not verified.
+- No assertion of a supplier: FSCT 3rd ed. §2.3.1 lets an SBOM state it, but SPDX
+  3.0.1 has no way to encode it. `suppliedBy` takes an `Agent`, which
+  `NoAssertionElement` is not (Core/Properties/suppliedBy,
+  Core/Individuals/NoAssertionElement), and an absent supplier has no default
+  meaning. So `fsct3` finds no such statement, and the supplier is missing: a gap
+  between FSCT and SPDX 3, which may change if SPDX gets a way to state it. Name
+  the supplier, if it is known. Whether an `availableFrom` relationship to
+  `NoAssertionElement` states it is an open question; it is read so for now.
 
-On an SPDX 2 SBOM, `ntia` and `fsct3` count this:
+On an SPDX 2 SBOM, `ntia` and `fsct3` count these:
 
 - Author: one creator must be a `Person` or an `Organization` with a name that is
   not `NOASSERTION`. An SBOM whose creators are all a `Tool` has no author, as
   explained above.
+- `NOASSERTION`: `fsct3` accepts it for the supplier, and names the components in
+  an advisory message. For `ntia`, such a supplier is still missing. A supplier
+  that is a `Person` or an `Organization` with the name `NOASSERTION` is read in
+  the same way.
+- An absent field is missing, not "no assertion".
 
 On SPDX 2 and SPDX 3, a dependency relationship to `NOASSERTION` or
 `NoAssertionElement` states that the dependencies are not known. It provides the

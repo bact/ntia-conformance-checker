@@ -40,6 +40,8 @@ if TYPE_CHECKING:
     from spdx_tools.spdx.model.document import Document
     from spdx_tools.spdx.validation.validation_message import ValidationMessage
 
+    from .model import RelationshipPattern
+
 # Component element ids (model.COMPONENT_ELEMENT_IDS) the checker evaluates,
 # each with the attribute listing the components that miss the element.
 _COMPONENT_ELEMENT_ATTRS: dict[str, str] = {
@@ -415,6 +417,18 @@ class BaseChecker(ABC):
         """
         return self.adapter.get_components_without_properties(
             kind, properties, self.reachable_component_ids
+        )
+
+    def components_without_relationship(
+        self, kind: str, pattern: RelationshipPattern
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve reachable components of a kind that are in no relationship of a pattern.
+
+        See :meth:`.SbomAdapter.get_components_without_relationships`.
+        """
+        return self.adapter.get_components_without_relationships(
+            kind, pattern, self.reachable_component_ids
         )
 
     def has_components(self, kind: str) -> bool:

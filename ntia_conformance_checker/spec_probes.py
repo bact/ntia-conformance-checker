@@ -163,8 +163,9 @@ def _acceptance_problem(ref: ProbeRef) -> str:
 
     Returns:
         str: The problem; empty if there is none. What it accepts is a value of
-            an SPDX 3 property that the probe reads (``imported``), or is said
-            of an element in ``NO_ASSERTION_ELEMENT_IDS`` (``no_assertion``).
+            an SPDX 3 property, or the other end of a relationship, that the
+            probe reads; "no assertion" is accepted of a component, or for an
+            element in ``NO_ASSERTION_ELEMENT_IDS``.
     """
     problem = acceptance_values_problem(ref.accept_with_advisory)
     if problem or not ref.accept_with_advisory:
@@ -174,27 +175,31 @@ def _acceptance_problem(ref: ProbeRef) -> str:
         check_params(ref.name, ref.params)
     except (KeyError, ValueError) as err:  # No such probe, or bad values.
         return f"probe {ref.name!r}: {err.args[0]}"
-    if ref.params.get("attribute") in NO_ASSERTION_ELEMENT_IDS:
+    own = {str(ref.params.get("attribute"))}
+    attributes = ref.attributes if ref.component_kinds else own
+    told = bool(attributes) and attributes <= NO_ASSERTION_ELEMENT_IDS
+    if not any(ref.sources) and told:
         if "imported" in ref.accept_with_advisory:
             problem = "accept_with_advisory: only no_assertion fits this attribute"
-    elif not ref.params.get("properties"):
+    elif not any(ref.sources):
         problem = (
-            f"accept_with_advisory needs a probe of SPDX 3 properties, or of an "
-            f"attribute in {sorted(NO_ASSERTION_ELEMENT_IDS)!r}; got {ref.name!r}"
+            f"accept_with_advisory needs a probe of SPDX 3 properties, of the "
+            f"relationships from a component, or of an attribute in "
+            f"{sorted(NO_ASSERTION_ELEMENT_IDS)!r}; got {ref.name!r}"
         )
-    elif "no_assertion" in ref.accept_with_advisory:
-        problem = "accept_with_advisory: only imported fits these properties"
+    elif "no_assertion" in ref.accept_with_advisory and not ref.component_kinds:
+        problem = "accept_with_advisory: no_assertion needs a probe of components"
     return problem
 
 
 def _reading(probe: ProbeRef) -> tuple[object, ...]:
     """Get what decides, besides the ``attribute``, what a probe finds: its other
-    params."""
+    params, and, if it is about components, what it accepts."""
     params = {k: v for k, v in probe.params.items() if k != "attribute"}
     types = params.get("agent_types")
     if isinstance(types, (list, tuple)):  # Their order says nothing
         params["agent_types"] = sorted(types, key=str)
-    return (params,)
+    return params, probe.component_kinds and set(probe.accept_with_advisory)
 
 
 def _other_params_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
@@ -208,7 +213,8 @@ def _other_params_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
 
     Returns:
         str: The problem with the first other rule whose ``probe`` reads the
-            same ``attribute`` with other params; empty if there is none, or
+            same ``attribute`` with other params or with another
+            ``accept_with_advisory``; empty if there is none, or
             ``probe`` reads no ``attribute``.
     """
     attribute = probe.params.get("attribute")
@@ -218,8 +224,9 @@ def _other_params_problem(spec: Spec, rule: SpecRule, probe: ProbeRef) -> str:
         reads = other.probe.params.get("attribute")
         if reads == attribute and _reading(other.probe) != _reading(probe):
             return (
-                f"rule {other.slug!r} reads {attribute!r} too, with other params; "
-                f"reports show one result for an element"
+                f"rule {other.slug!r} reads {attribute!r} too, with other params or "
+                f"another accept_with_advisory; reports show one result for an "
+                f"element"
             )
     return ""
 
@@ -264,9 +271,10 @@ def probe_problem(spec: Spec, rule: SpecRule) -> str:
             it has no overrides, runs (the rule is active), differs from the
             probe and is about what the probe is about. Reports show one
             result for an element, so the rules whose ``probe`` reads the same
-            ``attribute`` have the same override for a specification and the
-            same params, and no ``require_any`` or override that runs on it
-            reads the ``attribute``. A probe with
+            ``attribute`` have the same override for a specification, the same
+            params and the same ``accept_with_advisory``, and no
+            ``require_any`` or override that runs on it reads the
+            ``attribute``. A probe with
             ``accept_with_advisory`` fits :func:`_acceptance_problem`. A probe
             that reads SPDX 3 only does not run on another specification.
     """

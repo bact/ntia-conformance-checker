@@ -44,16 +44,16 @@ and this project adheres to [Semantic Versioning][semver].
   problems in the SBOM document; `ntia` and `fsct3` also report their rules and
   the result of each one. The SBOM is located by its path relative to the
   working directory, or by its file name if it is outside
-- Probes of SPDX 3 properties for rule files, documented in
+- Probes of SPDX 3 properties and relationships for rule files, documented in
   `ntia_conformance_checker/rules/README.md`: `require_property`,
-  `require_document_property`, and `require_any`, which
+  `require_relationship`, `require_document_property`, and `require_any`, which
   passes if one of its probes does. A rule is about one kind of component
   (`component`, `ai_model`, `dataset` or `system`) and is `not-applicable` if the
   SBOM has none. If a `require_any` is about several kinds, any one of them can meet
   the rule: every component of that kind must pass. A rule can ask for a value that
-  is or is not of a type (`name@Type`, `name@!Type`). Unknown
-  names, and a probe of SPDX 3 in a rule that would run it on SPDX 2, are errors
-  when the file is loaded ([#NNN])
+  is or is not of a type (`name@Type`, `name@!Type`), and what a relationship and its
+  other end must be. Unknown names, and a probe of SPDX 3 in a rule that
+  would run it on SPDX 2, are errors when the file is loaded ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a
     probe that evaluates the rule on it instead. Every report takes its result
@@ -76,15 +76,32 @@ and this project adheres to [Semantic Versioning][semver].
   from [...] some third party analysis tool" (IV. Minimum Elements > Data Fields)
   ([#NNN])
 - Verdicts change for `ntia` and `fsct3` on SPDX 3 ([#NNN]):
-  - An author (`createdBy`) must be an agent that the SBOM defines, with a name
-    that is not blank or `NOASSERTION`, or one that it imports; not an undefined
-    IRI, `NoneElement` or `NoAssertionElement` (NTIA 2021 IV. Minimum Elements >
-    Data Fields; FSCT 3rd ed. §2.2.1.1 "Author Name"). If it is only an imported
-    agent, an advisory message says that its name was not verified
+  - A supplier (`suppliedBy`) or author (`createdBy`) must be an agent that the
+    SBOM defines, with a name that is not blank or `NOASSERTION`, or one that it
+    imports; not an undefined IRI, `NoneElement` or
+    `NoAssertionElement` (NTIA 2021 IV. Minimum Elements > Data Fields; FSCT 3rd
+    ed. §2.2.2.3 "Supplier Name", §2.2.1.1 "Author Name"). If it is only an
+    imported agent, an advisory message says that its name was not verified
+  - An agent with a name that a component is `availableFrom` counts as its
+    supplier; for `ntia`, so does `originatedBy`
   - For `fsct3`, a `SoftwareAgent` is not an author
-- `doc_author` and the JSON report agree with the result of the rule about the
-  author. The method `check_author()` still says only whether there is any creator,
-  a tool included ([#NNN])
+  - For `fsct3`, an `availableFrom` relationship to `NoAssertionElement` passes,
+    with an advisory message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes")
+  - SPDX 3.0.1 has no way to state a supplier as "no assertion", as FSCT 3rd ed.
+    §2.3.1 allows: `suppliedBy` takes an `Agent`, which `NoAssertionElement` is not
+    (Core/Properties/suppliedBy, Core/Individuals/NoAssertionElement), and an
+    absent supplier has no default meaning. So for `fsct3` the supplier is missing.
+    This is a gap between FSCT and SPDX 3, and may change if SPDX gets a way to
+    state it; until then, name the supplier
+- Verdicts also change for `ntia` and `fsct3` on SPDX 2 ([#NNN]):
+  - For `fsct3`, a supplier stated as `NOASSERTION` passes, with an advisory
+    message (FSCT 3rd ed. §2.3.1 "Unknown Component Attributes"). For `ntia`, a
+    supplier of `NOASSERTION` is still missing
+  - A supplier that is a `Person` or an `Organization` with the name `NOASSERTION`
+    is read as `NOASSERTION`: missing for `ntia`, and an advisory for `fsct3`
+  - `doc_author`, the `components_without_*` lists and the JSON report agree with
+    these results. The method `check_author()` still says only whether there is
+    any creator, a tool included
 - For `ntia` and `fsct3`, an advisory message names the components whose
   dependencies are stated as not known, by a dependency relationship to
   `NOASSERTION` or `NoAssertionElement`. Such a relationship provides the

@@ -163,6 +163,26 @@ rules:
       params: { attribute: version }
     json_key: componentVersions
 
+  # FSCT 3rd ed. §2.2.2.3 "Supplier Name": the supplier "that is providing the
+  # software at the time of the SBOM creation". So on SPDX 3 it is `suppliedBy`,
+  # an agent that the SBOM defines, with a name, or one that it imports, with an
+  # advisory, as its name is not in the SBOM; or an agent with a name that the
+  # component is `availableFrom`, "the additional supplier" (SPDX 3.0.1
+  # Core/Properties/suppliedBy, Core/Vocabularies/RelationshipType). It is not
+  # `originatedBy`, nor `NoneElement`, which is no name.
+  # §2.3.1 "Unknown Component Attributes", Minimum Expected, lets an SBOM declare
+  # an attribute as "no assertion" "when necessary", so the supplier passes with it,
+  # with an advisory. On SPDX 2 that is `NOASSERTION` (SPDX 2.3.1 §7.5 "Package
+  # supplier field"). A field that is absent is missing. That is the reading of this
+  # checker, stricter than §2.3.1, which lets a format "permit missing Baseline
+  # Attributes and treat them as default values".
+  # SPDX 3.0.1 has no way to state it for a supplier: `suppliedBy` takes an Agent,
+  # and `NoAssertionElement` is none (Core/Properties/suppliedBy,
+  # Core/Individuals/NoAssertionElement), nor has an absent supplier a default
+  # meaning. So the checker finds no such statement on SPDX 3, and the supplier is
+  # missing: a gap between FSCT and SPDX 3, not a result that FSCT asks for, which
+  # may change if SPDX gets a way to state it. Whether `availableFrom` to
+  # `NoAssertionElement` states it is an open question; it is read so for now.
   - number: 3
     slug: fsct3-component-supplier-missing
     spec_category: component-attributes
@@ -175,7 +195,20 @@ rules:
     warning: An SBOM component should have a supplier name.
     probe:
       name: require_component_attribute
+      accept_with_advisory: [no_assertion]
       params: { attribute: supplier }
+      spdx3:
+        name: require_any
+        accept_with_advisory: [no_assertion, imported]
+        params:
+          probes:
+            - name: require_property
+              params: { kind: component, properties: [suppliedBy] }
+            - name: require_relationship
+              params:
+                kind: component
+                relationships: [availableFrom]
+                target: { types: [Agent], has: [name] }
     json_key: componentSuppliers
 
   - number: 4

@@ -415,7 +415,9 @@ def test_sbomchecker_spdx3_package_dependency_relationship() -> None:
 
 def test_sbomchecker_spdx3_missing_supplier_name() -> None:
     test_file = Path(__file__).parent / "data" / "spdx3" / "missing_supplier_name.json"
-    sbom = sbom_checker.SbomChecker(str(test_file), sbom_spec="spdx3")
+    sbom = sbom_checker.SbomChecker(
+        str(test_file), compliance="fsct3", sbom_spec="spdx3"
+    )
     assert sbom.doc is not None
     assert isinstance(sbom.doc, spdx3.SHACLObjectSet)
     assert len(sbom.components_without_suppliers) == 1

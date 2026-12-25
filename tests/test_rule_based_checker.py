@@ -487,7 +487,8 @@ def test_rule_outcomes(  # pylint: disable=too-many-arguments,too-many-positiona
     [
         (SPDX3, "ntia", True, []),
         (SPDX3, "fsct3", True, []),
-        (NO_SUPPLIER, "ntia", False, ["BOM-NTIA2021-DF-001"]),
+        (NO_SUPPLIER, "ntia", True, []),  # The originator counts
+        (NO_SUPPLIER, "fsct3", False, ["BOM-FSCT2024-COMP-003"]),
         (SPDX2, "ntia", True, []),
     ],
 )

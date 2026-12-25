@@ -2,7 +2,7 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the author and for dependencies stated as not known."""
+"""Tests for the author, the supplier and dependencies stated as not known."""
 
 from __future__ import annotations
 
@@ -21,11 +21,14 @@ from .test_probe_overrides import (
     FILE,
     NO_ASSERTION,
     NOT_KNOWN,
+    PACKAGE,
     SPDX3,
     _add,
+    _set,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -84,6 +87,7 @@ def _spdx2(
 
 
 AUTHOR = {"ntia": "DF-006", "fsct3": "META-001"}
+SUPPLIER = {"ntia": "DF-001", "fsct3": "COMP-003"}
 
 # rules, creators or None, fields of the primary component, whether they pass,
 # and what the advisory is about.
@@ -94,7 +98,30 @@ SPDX2_CASES = [
     (AUTHOR, ["Person: anonymous"], {}, True, ""),
     (AUTHOR, ["Person: NOASSERTION"], {}, False, ""),
     (AUTHOR, ["Tool: T", "Organization: noassertion ()"], {}, False, ""),
+    (SUPPLIER, [], {"supplier": None}, False, ""),
+    (SUPPLIER, [], {"supplier": ""}, False, ""),
+    ({"ntia": "DF-001"}, [], {"supplier": "NOASSERTION"}, False, ""),
+    (
+        {"fsct3": "COMP-003"},
+        [],
+        {"supplier": "NOASSERTION"},
+        True,
+        "component supplier",
+    ),
+    ({"ntia": "DF-001"}, [], {"supplier": "Organization: NOASSERTION"}, False, ""),
+    (
+        {"fsct3": "COMP-003"},
+        [],
+        {"supplier": "Person: noassertion"},
+        True,
+        "component supplier",
+    ),
 ]
+# rule to the JSON key and the list or flag of the checker that show its result
+SHOWN = {
+    "DF-001": ("componentSuppliers", "components_without_suppliers"),
+    "COMP-003": ("componentSuppliers", "components_without_suppliers"),
+}
 
 
 @pytest.mark.parametrize(
@@ -129,10 +156,36 @@ def test_what_counts_on_spdx2(  # pylint: disable=too-many-arguments,too-many-po
     rule_id = f"BOM-{({'ntia': 'NTIA2021', 'fsct3': 'FSCT2024'})[standard]}-{rule}"
     [result] = [r for r in report["ruleResults"] if r["id"] == rule_id]
     assert result["outcome"] == ("present" if passes else "missing")
-    assert checker.doc_author is report["authorNameProvided"] is passes
+    if rule in SHOWN:
+        key, attr = SHOWN[rule]
+        assert getattr(checker, attr) == [("app", "SPDXRef-app")][passes:]
+        listed = {"nonconformantComponents": ["app"][passes:], "allProvided": passes}
+        assert report[key] == listed
+        assert bool(checker.all_components_without_info) is not passes
+    else:
+        assert checker.doc_author is report["authorNameProvided"] is passes
     messages = [m.validation_message for m in checker.conformance_messages]
     expected = f"Advisory: {advisory} {NOT_KNOWN} ({rule_id}), for these "
     assert messages == [f"{expected}components: app."][: bool(advisory)]
+
+
+def test_supplier_named_no_assertion_of_each_component(tmp_path: Path) -> None:
+    """Only reachable components are listed, and an ID that two packages have
+    does not hide the first of them."""
+    sbom = _spdx2("app", "MIT")
+    app = sbom["packages"][0]
+    stated = {"supplier": "Organization: NOASSERTION"}
+    sbom["packages"] += [
+        {**app, **stated, "SPDXID": "SPDXRef-far", "name": "far"},
+        {**app, "name": "twin"},
+    ]
+    app.update(stated)
+    path = tmp_path / "sbom.spdx.json"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    checker = SbomChecker(str(path), False, "ntia", "spdx2")
+    names = [name for name, _ in checker.get_components_without_suppliers()]
+    assert "app" in names
+    assert "far" not in names
 
 
 def test_author_with_a_blank_name(tmp_path: Path) -> None:
@@ -146,6 +199,19 @@ def test_author_with_a_blank_name(tmp_path: Path) -> None:
         assert not Spdx2Adapter(doc).has_author_of_type(["Organization"])
 
 
+@pytest.mark.parametrize(
+    ("name", "stated"), [("NOASSERTION", True), (" ", False), ("O", False)]
+)
+def test_supplier_with_a_blank_name(tmp_path: Path, name: str, stated: bool) -> None:
+    """A supplier without a name, unlike ``NOASSERTION``, states nothing."""
+    path = tmp_path / "sbom.spdx.json"
+    path.write_text(json.dumps(_spdx2("app", "MIT")), encoding="utf-8")
+    doc = parse_anything.parse_file(str(path))
+    doc.packages[0].supplier = Actor(ActorType.ORGANIZATION, name)
+    found = Spdx2Adapter(doc).get_ids_with_no_assertion_for("supplier")
+    assert found == ({"SPDXRef-app"} if stated else set())
+
+
 ATTRIBUTE_SPEC = """
 spec: {{ id: demo, title: Demo }}
 categories: [{{ id: c, code: C, title: C }}]
@@ -155,6 +221,55 @@ rules:
     spec_category: c
     probe: {probe}
 """
+
+
+@pytest.mark.parametrize(
+    ("sbom_specs", "missing"), [("[]", [("app", "SPDXRef-app")]), ("[spdx3]", [])]
+)
+def test_supplier_if_the_spec_does_not_cover_the_sbom(
+    tmp_path: Path, sbom_specs: str, missing: list[tuple[str, str]]
+) -> None:
+    """A supplier named ``NOASSERTION`` is only read for a spec that covers the
+    SBOM specification."""
+    sbom = _spdx2("app", "MIT")
+    sbom["packages"][0]["supplier"] = "Organization: NOASSERTION"
+    path, rules = tmp_path / "sbom.spdx.json", tmp_path / "demo.yaml"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    probe = "{ name: require_document_attribute, params: { attribute: author } }"
+    text = ATTRIBUTE_SPEC.format(probe=probe)
+    text = text.replace("title: Demo", f"title: Demo, sbom_specs: {sbom_specs}")
+    rules.write_text(text, encoding="utf-8")
+    checker = RuleBasedChecker(str(path), compliance=load_spec(rules))
+    assert checker.components_without_suppliers == missing
+
+
+@pytest.mark.parametrize(
+    ("attribute", "edits"),
+    [
+        ("supplier", [_set(PACKAGE, suppliedBy=NO_ASSERTION)]),
+    ],
+)
+def test_attributes_on_spdx3(
+    tmp_path: Path, attribute: str, edits: list[Callable[[list[dict[str, Any]]], None]]
+) -> None:
+    """A rule file can accept no assertion for an attribute on SPDX 3 too, but
+    ``suppliedBy`` has agents, and ``NoAssertionElement`` is not one."""
+    sbom = json.loads(SPDX3.read_text(encoding="utf-8"))
+    for edit in edits:
+        edit(sbom["@graph"])
+    path, rules = tmp_path / "sbom.json", tmp_path / "demo.yaml"
+    path.write_text(json.dumps(sbom), encoding="utf-8")
+    stated = attribute != "supplier"
+    for accept, passes in (("[no_assertion]", stated), ("[]", False)):
+        probe = f"{{ name: require_component_attribute, accept_with_advisory: {accept}"
+        probe += f", params: {{ attribute: {attribute} }} }}"
+        rules.write_text(ATTRIBUTE_SPEC.format(probe=probe), encoding="utf-8")
+        checker = RuleBasedChecker(
+            str(path), compliance=load_spec(rules), sbom_spec="spdx3"
+        )
+        assert checker.compliant is passes
+        assert bool(checker.components_without(attribute)) is not passes
+        assert len(checker.conformance_messages) == passes
 
 
 @pytest.mark.parametrize(

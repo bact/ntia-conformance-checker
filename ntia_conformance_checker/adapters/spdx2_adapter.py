@@ -6,11 +6,16 @@
 
 from collections.abc import Sequence
 
+from spdx_tools.spdx.model.actor import Actor
 from spdx_tools.spdx.model.document import Document
 from spdx_tools.spdx.model.spdx_no_assertion import SpdxNoAssertion
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
 
 from .adapter_interface import SbomAdapter, is_blank_string
+
+# Element ids to the package fields of spdx-tools that can be NOASSERTION (SPDX
+# 2.3.1 §7.5 "Package supplier field").
+_NO_ASSERTION_FIELDS = {"supplier": "supplier"}
 
 
 def _is_blank(value: object, noassertion: bool = False) -> bool:
@@ -147,6 +152,20 @@ class Spdx2Adapter(SbomAdapter):
             for package in getattr(self.doc, "packages", [])
             if reachable_ids is None or package.spdx_id in reachable_ids
         ]
+
+    def get_ids_with_no_assertion_for(self, attribute: str) -> set[str]:
+        field = _NO_ASSERTION_FIELDS[attribute]
+        values = [(p.spdx_id, getattr(p, field)) for p in self.doc.packages]
+        return {
+            spdx_id
+            for spdx_id, stated in values
+            # An agent can have the name NOASSERTION
+            for value in [stated.name if isinstance(stated, Actor) else stated]
+            # An absent or empty field, unlike NOASSERTION, states nothing.
+            if value is not None
+            and _is_blank(value, noassertion=True)
+            and not is_blank_string(value)
+        }
 
     def get_element_names(self) -> dict[str, str]:
         return {

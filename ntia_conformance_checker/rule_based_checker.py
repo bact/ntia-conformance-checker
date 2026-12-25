@@ -244,6 +244,25 @@ class RuleBasedChecker(BaseChecker):
             and not self._no_requirement_checked()
         )
 
+    def get_components_without_suppliers(self) -> list[tuple[str, str]]:
+        """
+        Retrieve components missing supplier information.
+
+        Returns:
+            list[tuple[str, str]]: (name, SPDX ID) of each component, as in
+                :class:`BaseChecker`, then, if the spec covers the SBOM
+                specification, of those whose supplier is an agent with the
+                name ``NOASSERTION``.
+        """
+        missing = super().get_components_without_suppliers()
+        if not self._spec.covers_sbom_spec(self.sbom_spec):
+            return missing
+        stated = self.adapter.get_ids_with_no_assertion_for("supplier")
+        components = self.adapter.get_components_of_kind(
+            "component", self.reachable_component_ids
+        )
+        return missing + [c for c in components if c[1] in stated and c not in missing]
+
     def _blocking_outcomes(self) -> set[str]:
         """
         Get the outcomes of the rules that affect the verdict.
@@ -311,8 +330,9 @@ class RuleBasedChecker(BaseChecker):
         element, is filled before the rules are evaluated, for every component.
         For an element that a rule read, it takes the findings of the rule, so
         that the lists of missing information and the JSON report agree with the
-        rule result: a rule can have an override of its probe. The SBOM types
-        are what the document states, not a flag, so they are left as they are.
+        rule result: a rule can have an override of its probe, or accept "no
+        assertion". The SBOM types are what the document states, not a flag, so
+        they are left as they are.
         """
         adopted = False
         for rule in self._spec.active_rules(self._maturity):

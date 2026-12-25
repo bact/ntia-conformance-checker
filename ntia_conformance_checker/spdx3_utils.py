@@ -73,6 +73,11 @@ SPDX3_INDIVIDUAL_ELEMENT_IRIS: frozenset[str] = (
     | _with_aliases(spdx3.Organization.NAMED_INDIVIDUALS.values())
 )
 
+#: SPDX 3.0.1 relationship type names (Core/Vocabularies/RelationshipType).
+SPDX3_RELATIONSHIP_TYPES: frozenset[str] = frozenset(
+    spdx3.RelationshipType.NAMED_INDIVIDUALS
+)
+
 #: Kinds of component that a rule can be about, each with its SPDX 3.0.1
 #: classes: Software/Classes/Package, AI/Classes/AIPackage and
 #: Dataset/Classes/DatasetPackage. The last two are subclasses of the first.
@@ -124,6 +129,23 @@ def get_spdx3_attribute_name(prop: str) -> str:
             Core/Properties/from) and ``import_`` (Core/Properties/import).
     """
     return f"{prop}_" if iskeyword(prop) else prop
+
+
+@lru_cache(maxsize=None)
+def get_spdx3_element_types() -> dict[str, type[spdx3.Element]]:
+    """
+    Get the classes of the elements that an SPDX 3 document can define.
+
+    Returns:
+        dict[str, type[spdx3.Element]]: Type name as in SPDX 3 JSON, such as
+            ``software_File``, to its class; abstract classes, such as
+            ``software_SoftwareArtifact``, included. Treat as read-only.
+    """
+    return {
+        name: cls
+        for name, cls in spdx3.SHACLObject.CLASSES.items()
+        if issubclass(cls, spdx3.Element) and "://" not in name
+    }
 
 
 def _accepts(obj: spdx3.SHACLObject, prop: str, value: object) -> bool:
@@ -440,6 +462,25 @@ def iter_relationships_by_type(
     """
     Yield (from_id, to_ids_list) for each relationship of the specified relationship type.
     """
+    for _, from_id, to_ids in iter_relationship_objects_by_type(object_set, rel_type):
+        yield from_id, to_ids
+
+
+def iter_relationship_objects_by_type(
+    object_set: spdx3.SHACLObjectSet,
+    rel_type: str,
+) -> Iterator[tuple[spdx3.Relationship, str, list[str]]]:
+    """
+    Yield each relationship of a type, with the IDs of its ends.
+
+    Args:
+        object_set: The SPDX 3 object set.
+        rel_type: The relationship type, such as ``contains``.
+
+    Yields:
+        tuple[spdx3.Relationship, str, list[str]]: The relationship, its
+            ``from`` ID and its ``to`` IDs. One without either is left out.
+    """
 
     for obj in object_set.foreach_type(spdx3.Relationship):
         _rel_type = getattr(obj, "relationshipType", "")
@@ -459,7 +500,7 @@ def iter_relationships_by_type(
                 to_ids.append(to_id)
 
         if from_id and to_ids:
-            yield from_id, to_ids
+            yield obj, from_id, to_ids
 
 
 def get_all_packages(object_set: spdx3.SHACLObjectSet) -> set[spdx3.software_Package]:
