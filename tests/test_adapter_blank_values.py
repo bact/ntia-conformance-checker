@@ -20,6 +20,7 @@ from ntia_conformance_checker.adapters import SbomAdapter, Spdx2Adapter, Spdx3Ad
 from ntia_conformance_checker.model import RelationshipPattern
 
 PKG_ID = "https://example.com/pkg1"
+OTHER_ID = "https://example.com/pkg2"
 MIT = "https://spdx.org/licenses/MIT"
 ALIASES = "https://spdx.org/rdf/3.0.1/terms/Licensing"
 EXPR_ID = "https://example.com/expr1"
@@ -207,3 +208,23 @@ def test_license_inside_a_relationship(text: str, missing: bool) -> None:
         "component", pattern, {PKG_ID}
     )
     assert bool(found) is missing
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_unreachable_package_is_no_evidence(inside: bool) -> None:
+    """What a package that the root does not reach states does not count."""
+    other = spdx3.software_Package(spdxId=OTHER_ID)
+    rel = spdx3.Relationship(spdxId="https://example.com/rel1", to=[PKG_ID])
+    rel.from_ = other if inside else other.spdxId
+    rel.relationshipType = spdx3.RelationshipType.descendantOf
+    object_set = spdx3.SHACLObjectSet()
+    for element in (spdx3.software_Package(spdxId=PKG_ID), rel):
+        object_set.add(element)
+    if not inside:
+        object_set.add(other)
+    object_set.create_index()
+    pattern = RelationshipPattern(relationships=("descendantOf",), direction="to")
+    get_missing = Spdx3Adapter(object_set, None).get_components_without_relationships
+    for reachable_ids, missing in (({PKG_ID}, True), ({PKG_ID, OTHER_ID}, False)):
+        found = {id_ for _, id_ in get_missing("component", pattern, reachable_ids)}
+        assert (PKG_ID in found) is missing
