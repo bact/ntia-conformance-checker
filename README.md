@@ -69,6 +69,15 @@ Where the FSCT3 checks differ from FSCT3 "minimum expected":
 `fsct3` requires a unique identifier (FSCT 3rd ed. §2.2.2.4 "Unique
 Identifier").
 
+On SPDX 2 and SPDX 3, a dependency relationship to `NOASSERTION` or
+`NoAssertionElement` states that the dependencies are not known. It provides the
+dependency relationships, for `ntia` and `fsct3`, and an advisory message names
+the components (NTIA 2021 IV. Minimum Elements > Practices and Processes > Known
+Unknowns). For `fsct3` this is the reading of this checker: it also passes a
+primary component whose only dependency is stated as not known, while FSCT 3rd
+ed. §2.3.3 "Unknown Dependencies" allows that for "Deeper Dependencies" and
+expects the direct dependencies of the primary component to be identified.
+
 An SBOM that lacks only recommended information conforms. For `ntia` and
 `fsct3`, the text and HTML reports show a recommendation that is not met as
 `False (recommended, not required)`.

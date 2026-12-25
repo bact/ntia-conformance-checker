@@ -196,7 +196,13 @@ rules:
   # relationship completeness declared for the Primary Component and direct
   # Dependencies". The check covers a part of it: the SBOM declares at least one
   # dependency relationship. It does not check the relationships of each
-  # component, nor their completeness (§2.2.2.6.4).
+  # component, nor their completeness (§2.2.2.6.4 "Relationship Completeness").
+  # A dependency on "no assertion" meets the check, with an advisory, also if it
+  # is the only dependency of the primary component. That is the reading of this
+  # checker, weaker than §2.3.3 "Unknown Dependencies", Minimum Expected, which
+  # says that "Deeper Dependencies may be declared as unknown, when necessary",
+  # and that every direct dependency of the primary component is identified.
+  # §2.2.2.6.4 has a category "Unknown", but does not say that it is stated so.
   - number: 6
     slug: fsct3-component-relationship-missing
     spec_category: component-attributes
@@ -209,6 +215,7 @@ rules:
     warning: An SBOM should declare dependency relationships.
     probe:
       name: require_document_attribute
+      accept_with_advisory: [no_assertion]
       params: { attribute: dependency_relationship }
     json_key: dependencyRelationshipsProvided
 

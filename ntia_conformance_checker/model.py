@@ -107,4 +107,8 @@ DOCUMENT_ELEMENT_IDS: frozenset[str] = frozenset(
 )
 """Elements checked for presence on the SBOM as a whole."""
 
+NO_ASSERTION_ELEMENT_IDS: frozenset[str] = frozenset({"dependency_relationship"})
+"""Elements that are present also if stated as "no assertion", and for which the
+checker tells which components state that."""
+
 ELEMENT_IDS: frozenset[str] = COMPONENT_ELEMENT_IDS | DOCUMENT_ELEMENT_IDS

@@ -103,6 +103,11 @@ rules:
 
   # ---- Data Fields (document-level) ------------------------------------
 
+  # NTIA 2021 IV. Minimum Elements > Practices and Processes > Known Unknowns:
+  # the author "must explicitly identify" them, and "Today, this is implemented
+  # in the dependency relationship data field". So a dependency on "no assertion"
+  # (`NoAssertionElement` in SPDX 3, `NOASSERTION` in SPDX 2) meets the rule,
+  # with an advisory. "None" is a full statement.
   - number: 5
     slug: ntia-component-dependency-relationship-missing
     spec_category: data-fields
@@ -115,6 +120,7 @@ rules:
     warning: An SBOM should declare dependency relationships.
     probe:
       name: require_document_attribute
+      accept_with_advisory: [no_assertion]
       params: { attribute: dependency_relationship }
     json_key: dependencyRelationshipsProvided
 

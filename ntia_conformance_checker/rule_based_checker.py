@@ -7,24 +7,26 @@
 from __future__ import annotations
 
 import inspect
-from typing import TYPE_CHECKING, get_args
+from functools import partial
+from typing import TYPE_CHECKING, Any, get_args
 
 from spdx_tools.spdx.validation.validation_message import (
     ValidationContext,
     ValidationMessage,
 )
 
+from .acceptance import accept
 from .base_checker import _COMPONENT_ELEMENT_ATTRS, BaseChecker
 from .constants import DEFAULT_SBOM_SPEC
 from .model import COMPONENT_ELEMENT_IDS, Finding, RuleResult
 from .probes import lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
-from .spec import Provision, Spec, SpecRule
+from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule
+from .spec_probes import probe_problem
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from typing import Any
+    from collections.abc import Callable, Iterable
 
 _UNPARSED = Finding(component_id="document", note="The SBOM could not be parsed.")
 _NOT_EVALUATED = Finding(
@@ -98,7 +100,10 @@ class RuleBasedChecker(BaseChecker):
             compliance if isinstance(compliance, Spec) else get_spec(compliance)
         )
         self._check_rule_ids()
+        self._check_probes()
         self._maturity = self._spec.resolve_maturity(maturity)
+        for rule in self._spec.active_rules(self._maturity):
+            self._probe(rule, rule.probe)
         # BaseChecker.__init__ reads MIN_ELEMENTS to list the components
         # that miss information; a subclass may set its own baseline list,
         # also an empty one.
@@ -289,6 +294,18 @@ class RuleBasedChecker(BaseChecker):
                 f"Spec {self._spec.id!r}: duplicate rule ids: {', '.join(duplicates)}"
             )
 
+    def _check_probes(self) -> None:
+        """
+        Check that every probe fits its rule and the spec.
+
+        Raises:
+            ValueError: If one does not; see :func:`.spec_probes.probe_problem`.
+        """
+        for rule in self._spec.rules:
+            problem = probe_problem(rule)
+            if problem:
+                raise ValueError(f"{self._where(rule)}: {problem}")
+
     def _report_uncovered_sbom_spec(self) -> None:
         """
         Say why an SBOM in a specification the spec does not cover fails.
@@ -370,6 +387,52 @@ class RuleBasedChecker(BaseChecker):
             key=lambda rule: position.get(_element_id(rule), len(position)),
         )
 
+    def _where(self, rule: SpecRule) -> str:
+        """
+        Name a rule in an error message.
+
+        Args:
+            rule: A rule of the spec.
+
+        Returns:
+            str: The ids of the spec and the rule.
+        """
+        return f"Spec {self._spec.id!r}, rule {self._spec.rule_id(rule)}"
+
+    def _probe(
+        self, rule: SpecRule, ref: ProbeRef | None
+    ) -> Callable[[], Iterable[Finding]]:
+        """
+        Get a probe of a rule, whatever the SBOM specification.
+
+        Args:
+            rule: An active rule of the spec.
+            ref: Its ``probe``.
+
+        Returns:
+            Callable[[], Iterable[Finding]]: The probe, given this checker and
+                the rule's parameters.
+
+        Raises:
+            ValueError: If the rule has no registered probe, or the probe does
+                not take the rule's parameters.
+        """
+        where = self._where(rule)
+        if ref is None:
+            raise ValueError(f"{where}: active rule has no probe")
+        try:
+            probe = lookup(ref.name)
+        except KeyError as err:
+            raise ValueError(f"{where}: {err.args[0]}") from err
+        try:
+            inspect.signature(probe).bind(self, **ref.params)
+        except TypeError as err:
+            raise ValueError(
+                f"{where}: probe {ref.name!r} does not take the "
+                f"parameters {sorted(ref.params)}"
+            ) from err
+        return partial(probe, self, **ref.params)
+
     def _evaluate(self, rule: SpecRule) -> list[Finding]:
         """
         Run the probe of a rule.
@@ -378,31 +441,67 @@ class RuleBasedChecker(BaseChecker):
             rule: An active rule of the spec.
 
         Returns:
-            list[Finding]: What the probe found; empty if nothing is missing.
+            list[Finding]: What the probe found, without what the rule accepts
+                (see ``_accept_with_advisory``); empty if nothing is missing.
 
         Raises:
-            ValueError: If the rule has no registered probe, the probe does
-                not take the rule's parameters, or the checker does not
-                evaluate the rule's element.
+            ValueError: If the checker does not evaluate the rule's element on
+                this SBOM specification.
         """
-        where = f"Spec {self._spec.id!r}, rule {self._spec.rule_id(rule)}"
-        if rule.probe is None:
-            raise ValueError(f"{where}: active rule has no probe")
+        ref = rule.probe
+        probe = self._probe(rule, ref)
         try:
-            probe = lookup(rule.probe.name)
-        except KeyError as err:
-            raise ValueError(f"{where}: {err.args[0]}") from err
-        try:
-            inspect.signature(probe).bind(self, **rule.probe.params)
-        except TypeError as err:
-            raise ValueError(
-                f"{where}: probe {rule.probe.name!r} does not take the "
-                f"parameters {sorted(rule.probe.params)}"
-            ) from err
-        try:
-            return list(probe(self, **rule.probe.params))
+            findings = list(probe())
         except ValueError as err:
-            raise ValueError(f"{where}: {err}") from err
+            raise ValueError(f"{self._where(rule)}: {err}") from err
+        if ref is None or not ref.accept_with_advisory or not self.doc:
+            return findings
+        return self._accept_with_advisory(rule, ref, findings)
+
+    def _accept_with_advisory(
+        self, rule: SpecRule, ref: ProbeRef, findings: list[Finding]
+    ) -> list[Finding]:
+        """
+        Accept what a rule accepts with an advisory, and say so in one message
+        for each :data:`~.spec.Acceptance`, which does not affect the verdict.
+
+        Args:
+            rule: An active rule of the spec.
+            ref: Its probe that ran, which has ``accept_with_advisory``.
+            findings: What the probe found.
+
+        Returns:
+            list[Finding]: The findings about what is not accepted.
+        """
+        findings, accepted = accept(self, ref, findings)
+        texts: dict[Acceptance, str] = {
+            "no_assertion": 'stated as not known ("no assertion")'
+        }
+        for value, text in texts.items():
+            self._advise(rule, text, accepted.get(value, set()))
+        return findings
+
+    def _advise(self, rule: SpecRule, text: str, ids: set[str]) -> None:
+        """
+        Add an advisory message about what a rule accepts, if there is any.
+
+        Args:
+            rule: The rule.
+            text: What the message says about the element of the rule.
+            ids: The SPDX IDs of the components, or other elements, that it is
+                about.
+        """
+        if not ids:
+            return
+        what = rule.element_description or rule.element_id or rule.slug
+        text = f"Advisory: {what} {text} ({self._spec.rule_id(rule)})"
+        names = self.adapter.get_element_names()
+        only_components = ids <= self.reachable_component_ids
+        text += f", for these {'components' if only_components else 'elements'}: "
+        text += ", ".join(sorted(names.get(i) or i for i in ids))
+        self._conformance_messages.append(
+            ValidationMessage(f"{text}.", ValidationContext())
+        )
 
     def _result(self, rule: SpecRule) -> RuleResult:
         """

@@ -106,3 +106,15 @@ def test_html_file_lone_surrogate(tmp_path: Path) -> None:
     checker = SbomChecker(str(sbom), sbom_spec="spdx3")
     assert print_output(checker, output_type="html", output_file=str(out), verbose=True)
     assert "\\ud800" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("advisories", [True, False])
+def test_heading_of_the_conformance_messages(advisories: bool) -> None:
+    """Only a list of nothing but advisories is headed as such, without labels."""
+    advisory = ValidationMessage("Advisory: x", ValidationContext())
+    messages = [advisory, advisory if advisories else _MESSAGE]
+    rc = ReportContext(compliance_standard="ntia", conformance_messages=messages)
+    html = report_html(rc, verbose=True)
+    assert ("The following advisories apply to this result:" in html) is advisories
+    issues = "The following conformance issues were found:" in html
+    assert issues is ("Validation message:" in html) is not advisories

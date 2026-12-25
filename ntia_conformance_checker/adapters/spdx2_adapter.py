@@ -125,6 +125,14 @@ class Spdx2Adapter(SbomAdapter):
             and _is_blank(package.copyright_text, noassertion=True)
         ]
 
+    def get_element_names(self) -> dict[str, str]:
+        return {
+            element.spdx_id: element.name
+            for elements in (self.doc.packages, self.doc.files, self.doc.snippets)
+            for element in elements
+            if element.name and not _is_blank(element.name)
+        }
+
     def get_total_number_components(self) -> int:
         """In SPDX 2, this returns the total count of packages."""
         return len(getattr(self.doc, "packages", []))

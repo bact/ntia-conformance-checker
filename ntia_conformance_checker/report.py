@@ -111,14 +111,37 @@ def get_validation_messages_text(
     return "\n".join(report)
 
 
+def _conformance_heading(messages: list[ValidationMessage]) -> tuple[str, bool]:
+    """
+    Get the heading of the conformance messages.
+
+    An advisory starts with "Advisory:" and never affects the verdict, so a
+    list of advisories only is not a list of issues.
+
+    Args:
+        messages: The conformance messages of a report; not empty.
+
+    Returns:
+        tuple[str, bool]: The heading, and whether every message is an advisory.
+    """
+    texts = [msg.validation_message for msg in messages if msg.validation_message]
+    if texts and all(text.startswith("Advisory:") for text in texts):
+        return "The following advisories apply to this result:", True
+    return "The following conformance issues were found:", False
+
+
 def get_validation_messages_html(
-    validation_messages: list[ValidationMessage], verbose: bool = False
+    validation_messages: list[ValidationMessage],
+    verbose: bool = False,
+    *,
+    labeled: bool = True,
 ) -> str:
     """Generates HTML for validation messages and context details.
 
     Args:
         validation_messages (list[ValidationMessage]): List of validation messages.
         verbose (bool): If True, include detailed validation context.
+        labeled (bool): If True, label each message "Validation message:".
 
     Returns:
         str: HTML representation of the validation messages.
@@ -131,7 +154,8 @@ def get_validation_messages_html(
         if not getattr(msg, "validation_message", None):
             continue
         html += "<li>\n"
-        html += "<p class='conformance-val-msg-label'>Validation message:</p>\n"
+        if labeled:
+            html += "<p class='conformance-val-msg-label'>Validation message:</p>\n"
         html += f"<p class='conformance-val-msg'>{_esc(msg.validation_message)}</p>\n"
         if verbose and getattr(msg, "context", None):
             ctx = msg.context
@@ -375,7 +399,7 @@ def report_text(
         report.append(get_validation_messages_text(rc.validation_messages, verbose))
 
     if rc.conformance_messages:
-        report.append("The following conformance issues were found:\n")
+        report.append(f"{_conformance_heading(rc.conformance_messages)[0]}\n")
         report.append(get_validation_messages_text(rc.conformance_messages, verbose))
 
     # structural graph issues
@@ -514,14 +538,13 @@ def report_html(
 
     # Conformance messages
     if rc.conformance_messages:
+        heading, advisories = _conformance_heading(rc.conformance_messages)
         report.append("<div class='conformance-msg'>")
+        report.append(f"<p class='conformance-msg-label'>{heading}</p>")
         report.append(
-            "<p class='conformance-msg-label'>"
-            "The following conformance issues were found:"
-            "</p>"
-        )
-        report.append(
-            get_validation_messages_html(rc.conformance_messages, verbose=verbose)
+            get_validation_messages_html(
+                rc.conformance_messages, verbose=verbose, labeled=not advisories
+            )
         )
         report.append("</div>")
 

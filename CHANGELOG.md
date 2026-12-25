@@ -44,9 +44,17 @@ and this project adheres to [Semantic Versioning][semver].
   problems in the SBOM document; `ntia` and `fsct3` also report their rules and
   the result of each one. The SBOM is located by its path relative to the
   working directory, or by its file name if it is outside
+- In the `probe` of a rule in a rule file ([#NNN]):
+  - `accept_with_advisory`: what passes with an advisory message, which does not
+    affect the verdict: "no assertion" (`no_assertion`)
 
 ### Changed
 
+- For `ntia` and `fsct3`, an advisory message names the components whose
+  dependencies are stated as not known, by a dependency relationship to
+  `NOASSERTION` or `NoAssertionElement`. Such a relationship provides the
+  dependency relationships, as before (NTIA 2021 IV. Minimum Elements > Practices
+  and Processes > Known Unknowns) ([#NNN])
 - `NTIAChecker` and `FSCT3Checker` take their requirements from
   `rules/ntia.yaml` and `rules/fsct3.yaml` through `RuleBasedChecker`. A wrong
   compliance id is now reported before the file is read. The rules are
@@ -81,6 +89,12 @@ and this project adheres to [Semantic Versioning][semver].
 - The FSCT3 compliance standard id is `fsct3`, the id of its rule spec:
   `--comply fsct3`, `SbomChecker(compliance="fsct3")`, and
   `complianceStandard` in the JSON report, which was `fsct3-min` ([#519])
+- Text and HTML reports head the conformance messages "The following advisories
+  apply to this result:", not "The following conformance issues were found:",
+  when every one is an advisory, and the HTML report then leaves out the
+  "Validation message:" labels. This affects `ntia` and `fsct3`, whose messages
+  can be advisories only, such as that no `fsct3` rule is above level 0 with `-m 1`
+  or `-m 2`
 - Compliance standard ids match exactly: `SbomChecker` took any id starting
   with `fsct3`, such as `fsct3x`, as FSCT3, and now raises `ValueError`;
   `--conform`, the alias of `--comply`, rejects an unknown id as a usage

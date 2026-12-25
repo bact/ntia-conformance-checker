@@ -68,6 +68,7 @@ from .spec import (
     SpecTaxonomies,
     Status,
 )
+from .spec_probes import acceptance_values_problem, probe_problem
 
 # ``taxonomies`` is allowed as a key in the ``spec`` block but built manually
 # (it is a nested mapping, not a scalar), so it is popped before ``Spec(**...)``.
@@ -81,6 +82,7 @@ _CATEGORY_ALLOWED = {f.name for f in fields(SpecCategory)}
 _MATURITY_ALLOWED = {f.name for f in fields(SpecMaturity)}
 _TAXONOMIES_ALLOWED = {f.name for f in fields(SpecTaxonomies)}
 _RULE_ALLOWED = {f.name for f in fields(SpecRule)} - {"probe"}
+_PROBE_ALLOWED = {f.name for f in fields(ProbeRef)}
 
 # Status and Provision are type-hint-only Literals; the dataclass does no
 # runtime checking and the loader builds rules via **kwargs, so they must be
@@ -163,13 +165,15 @@ def load_spec(path: str | Path) -> Spec:
     )
     _validate_rules(spec_id, rules, yaml_path)
 
-    return Spec(
+    spec = Spec(
         **spec_block,
         taxonomies=taxonomies,
         categories=categories,
         maturity_levels=maturity_levels,
         rules=rules,
     )
+    _check_probes(spec, yaml_path)
+    return spec
 
 
 # ---- Errors --------------------------------------------------------------
@@ -315,41 +319,60 @@ def _build_maturity(raw: Any, path: Path) -> SpecMaturity:
     return SpecMaturity(**raw)
 
 
-def _build_probe(raw: Any, path: Path) -> ProbeRef:
+def _build_probe(raw: Any, where: str) -> ProbeRef:
+    """
+    Build the probe of a rule, and check that it exists and takes its params.
+
+    Args:
+        raw: The YAML value.
+        where: The YAML file and the rule, to start the error messages with.
+
+    Returns:
+        ProbeRef: The probe.
+
+    Raises:
+        SpecLoadError: If the value is not a mapping of the ``name`` and
+            ``params`` of a registered probe that takes the params, and
+            optionally a list of :data:`~.spec.Acceptance`.
+    """
     if not isinstance(raw, dict):
         raise SpecLoadError(
-            f"{path}: rule.probe must be a mapping, got {type(raw).__name__}"
+            f"{where}: probe must be a mapping, got {type(raw).__name__}"
         )
     name = raw.get("name")
     if not isinstance(name, str) or not name:
-        raise SpecLoadError(f"{path}: rule.probe.name must be a non-empty string")
+        raise SpecLoadError(f"{where}: probe.name must be a non-empty string")
     if name not in probes.registered_names():
         raise SpecLoadError(
-            f"{path}: rule.probe.name {name!r} is not a registered probe; "
+            f"{where}: probe.name {name!r} is not a registered probe; "
             f"known probes: {list(probes.registered_names())!r}"
         )
     params = raw.get("params", {})
     if not isinstance(params, dict):
-        raise SpecLoadError(f"{path}: rule.probe.params must be a mapping or omitted")
-    extras = set(raw) - {"name", "params"}
+        raise SpecLoadError(f"{where}: probe.params must be a mapping or omitted")
+    accept = raw.get("accept_with_advisory", [])
+    problem = acceptance_values_problem(accept)
+    if problem:
+        raise SpecLoadError(f"{where}: probe.{problem}")
+    extras = set(raw) - _PROBE_ALLOWED
     if extras:
         raise SpecLoadError(
-            f"{path}: unknown key(s) in rule.probe: {sorted(extras, key=repr)!r}"
+            f"{where}: unknown key(s) in probe: {sorted(extras, key=repr)!r}"
         )
     sig = inspect.signature(probes.lookup(name))
     unknown = set(params) - set(sig.parameters)
     if unknown:
         raise SpecLoadError(
-            f"{path}: probe {name!r} has no param(s) {sorted(unknown, key=repr)!r}; "
+            f"{where}: probe {name!r} has no param(s) {sorted(unknown, key=repr)!r}; "
             f"accepts {list(sig.parameters)[1:]!r}"
         )
     try:  # also catches missing params
         sig.bind(None, **params)
     except TypeError as exc:
         raise SpecLoadError(
-            f"{path}: rule.probe.params do not fit probe {name!r}: {exc}"
+            f"{where}: probe.params do not fit probe {name!r}: {exc}"
         ) from exc
-    return ProbeRef(name=name, params=dict(params))
+    return ProbeRef(name=name, params=dict(params), accept_with_advisory=tuple(accept))
 
 
 def _build_rule(
@@ -402,7 +425,8 @@ def _build_rule_probe(
 ) -> ProbeRef | None:
     """Build a rule's probe and check it fits the rule: an active rule needs one
     (else it passes vacuously), a non-active rule must not have one."""
-    probe = _build_probe(probe_raw, path) if probe_raw is not None else None
+    where = f"{path}: rule {data['slug']!r}"
+    probe = _build_probe(probe_raw, where) if probe_raw is not None else None
     active = data.get("status", "active") == "active"
     if active and probe is None:
         raise SpecLoadError(
@@ -414,25 +438,26 @@ def _build_rule_probe(
             f"{path}: rule {data['slug']!r} is not active, so its probe never runs"
         )
     if probe is not None:
-        _check_probe_attribute(probe, data.get("element_id", ""), path)
+        _check_probe_attribute(probe, data.get("element_id", ""), where)
     return probe
 
 
-def _check_probe_attribute(probe: ProbeRef, element_id: str, path: Path) -> None:
+def _check_probe_attribute(probe: ProbeRef, element_id: str, where: str) -> None:
     """For a probe registered with ``attributes``: the rule must name one of them
-    as ``attribute``, and the rule's ``element_id`` (when set) must be the same."""
+    as ``attribute``, and the rule's ``element_id`` (when set) must be the same.
+    ``where`` is the YAML file and the rule, to start the error messages with."""
     scope = probes.attribute_scope(probe.name)
     if scope is None:
         return
     attr = probe.params.get("attribute")
     if not isinstance(attr, str) or attr not in scope:
         raise SpecLoadError(
-            f"{path}: probe {probe.name!r} attribute must be one of "
+            f"{where}: probe {probe.name!r} attribute must be one of "
             f"{sorted(scope)!r}; got {attr!r}"
         )
     if element_id and element_id != attr:
         raise SpecLoadError(
-            f"{path}: rule element_id {element_id!r} differs from its probe "
+            f"{where}: element_id {element_id!r} differs from its probe "
             f"attribute {attr!r}"
         )
 
@@ -522,6 +547,23 @@ def _validate_categories(categories: tuple[SpecCategory, ...], path: Path) -> No
         values = [getattr(c, attr) for c in categories]
         if len(set(values)) != len(values):
             raise SpecLoadError(f"{path}: duplicate category {attr} in {values!r}")
+
+
+def _check_probes(spec: Spec, path: Path) -> None:
+    """
+    Check that every probe fits its rule and the spec.
+
+    Args:
+        spec: The loaded spec.
+        path: The YAML file, for error messages.
+
+    Raises:
+        SpecLoadError: If one does not; see :func:`.spec_probes.probe_problem`.
+    """
+    for rule in spec.rules:
+        problem = probe_problem(rule)
+        if problem:
+            raise SpecLoadError(f"{path}: rule {rule.slug!r}: {problem}")
 
 
 def _validate_rules(spec_id: str, rules: tuple[SpecRule, ...], path: Path) -> None:

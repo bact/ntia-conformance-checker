@@ -39,6 +39,11 @@ _SPDX2_NO_ELEMENT_VALUES = frozenset({"NONE", "NOASSERTION"})
 # SPDX 3.0.1 NoneElement and NoAssertionElement, the element counterparts.
 _SPDX3_NO_ELEMENT_VALUES = frozenset(spdx3.IndividualElement.NAMED_INDIVIDUALS.values())
 
+# Those of either format that say that it is not known.
+_NO_ASSERTION_VALUES = frozenset(
+    {"NOASSERTION", spdx3.IndividualElement.NAMED_INDIVIDUALS["NoAssertionElement"]}
+)
+
 # SPDX 2 element ID: "SPDXRef-"[idstring], where idstring has letters,
 # numbers, "." and "-" (SPDX 2.3 clauses 7.2, 8.2, 9.1).
 _SPDX2_SPDXID_PATTERN = re.compile(r"SPDXRef-[A-Za-z0-9.\-]+")
@@ -263,14 +268,14 @@ class _Graph:
             self.dependency_links.append((target_id, source_id))
 
 
-def _has_dependency_relationship(
+def _stated_dependency_links(
     graph: _Graph,
     reachable_node_ids: set[str],
     is_known: Callable[[str], bool],
     no_element_values: frozenset[str],
-) -> bool:
+) -> list[tuple[str, str]]:
     """
-    Check whether a reachable element declares a dependency relationship.
+    Get the dependency relationships that reachable elements declare.
 
     Both ends are different elements that exist, here or external or
     imported; any element counts, files included, but not a document or
@@ -286,9 +291,10 @@ def _has_dependency_relationship(
         no_element_values: The none and no-assertion values of the format.
 
     Returns:
-        bool: True if such a relationship exists.
+        list[tuple[str, str]]: The (parent, child) of each.
     """
 
+    links = []
     for parent_id, child_id in graph.dependency_links:
         if (
             parent_id == child_id
@@ -301,8 +307,8 @@ def _has_dependency_relationship(
         if child_id in no_element_values or (
             is_known(child_id) and child_id not in graph.collection_ids
         ):
-            return True
-    return False
+            links.append((parent_id, child_id))
+    return links
 
 
 @dataclass(frozen=True)
@@ -318,7 +324,10 @@ class GraphConnectivity:
         missing_element_ids: IDs of the missing elements, at either end of
             those relationships.
         has_dependency_relationship: Whether a reachable element declares a
-            dependency relationship (see ``_has_dependency_relationship``).
+            dependency relationship (see ``_stated_dependency_links``).
+        unknown_dependency_ids: Reachable elements that state that their
+            dependencies are not known, by a dependency relationship to a
+            no-assertion value.
     """
 
     reachable_component_ids: set[str] = field(default_factory=set)
@@ -326,6 +335,7 @@ class GraphConnectivity:
     unknown_pointer_edges: dict[str, list[str]] = field(default_factory=dict)
     missing_element_ids: set[str] = field(default_factory=set)
     has_dependency_relationship: bool = False
+    unknown_dependency_ids: set[str] = field(default_factory=set)
 
     @property
     def has_unknown_pointers(self) -> bool:
@@ -368,15 +378,21 @@ def analyze_graph(
         _SPDX2_NO_ELEMENT_VALUES if sbom_spec == "spdx2" else _SPDX3_NO_ELEMENT_VALUES
     )
 
+    dependency_links = _stated_dependency_links(
+        graph, reachable_node_ids, is_known, no_element_values
+    )
     reachable_component_ids = reachable_node_ids & all_package_ids
     result = GraphConnectivity(
         reachable_component_ids=reachable_component_ids,
         floating_component_ids=all_package_ids - reachable_component_ids,
         unknown_pointer_edges=unknown_pointer_edges,
         missing_element_ids=missing_element_ids,
-        has_dependency_relationship=_has_dependency_relationship(
-            graph, reachable_node_ids, is_known, no_element_values
-        ),
+        has_dependency_relationship=bool(dependency_links),
+        unknown_dependency_ids={
+            parent
+            for parent, child in dependency_links
+            if child in _NO_ASSERTION_VALUES
+        },
     )
 
     if not result.has_unknown_pointers and not all(map(is_known, reachable_node_ids)):

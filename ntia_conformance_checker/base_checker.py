@@ -61,6 +61,12 @@ _DOCUMENT_ELEMENT_ATTRS: dict[str, str] = {
     "sbom_type": "sbom_gen_context",
 }
 
+# Element ids that are present also if stated as "no assertion", each with the
+# attribute that has the IDs of the elements that state that.
+_NO_ASSERTION_ATTRS: dict[str, str] = {
+    "dependency_relationship": "unknown_dependency_ids",
+}
+
 
 # pylint: disable=too-many-instance-attributes,too-many-public-methods
 class BaseChecker(ABC):
@@ -299,6 +305,8 @@ class BaseChecker(ABC):
         # either end (FAQ.md Q7).
         self.has_unknown_pointers: bool = False
         self._has_dependency_relationship: bool = False
+        # IDs of elements that state that their dependencies are not known.
+        self.unknown_dependency_ids: set[str] = set()
 
     def _init_result_lists(self) -> None:
         """
@@ -705,6 +713,7 @@ class BaseChecker(ABC):
         self.missing_element_ids = result.missing_element_ids
         self.has_unknown_pointers = result.has_unknown_pointers
         self._has_dependency_relationship = result.has_dependency_relationship
+        self.unknown_dependency_ids = result.unknown_dependency_ids
 
         if self.floating_component_ids:
             logging.warning(

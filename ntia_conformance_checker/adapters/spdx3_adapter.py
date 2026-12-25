@@ -14,6 +14,7 @@ from spdx_tools.spdx.validation.validation_message import (
 
 from ntia_conformance_checker.spdx3_utils import (
     get_all_packages,
+    get_spdx3_element_id,
     iter_objects_with_property,
     iter_relationships_by_type,
 )
@@ -227,6 +228,13 @@ class Spdx3Adapter(SbomAdapter):
             )
             if _is_blank(copyright_text, noassertion=True)
         ]
+
+    def get_element_names(self) -> dict[str, str]:
+        return {
+            get_spdx3_element_id(element): element.name.strip()
+            for element in self.object_set.foreach_type(spdx3.Element)
+            if isinstance(element.name, str) and not _is_blank(element.name)
+        }
 
     def get_total_number_components(self) -> int:
         """

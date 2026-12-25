@@ -132,6 +132,16 @@ class SbomAdapter(ABC):
             preferred value (name or SPDX ID) as needed.
         """
 
+    def get_element_names(self) -> dict[str, str]:
+        """
+        Get the names of the elements that the SBOM defines.
+
+        Returns:
+            dict[str, str]: SPDX ID to name. An element without a name is left
+                out.
+        """
+        return {}
+
     @abstractmethod
     def get_total_number_components(self) -> int:
         """

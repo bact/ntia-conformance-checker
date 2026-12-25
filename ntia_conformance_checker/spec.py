@@ -58,6 +58,14 @@ the CLI log/verbosity threshold.  ``note`` is the informational band (logs and
 tool notifications); no rule provision maps to it.
 """
 
+Acceptance = Literal["no_assertion"]
+"""What a rule can accept with an advisory message, as it says little.
+
+* ``no_assertion`` -- an element states "no assertion" instead of a value.  A
+  ``dependency_relationship`` is present all the same; without this, there is
+  no message.
+"""
+
 Provision = Literal["requirement", "recommendation", "permission"]
 """ISO/IEC Directives provision type -- the kind of provision a rule states,
 independent of its maturity.  Determines severity and whether failure blocks
@@ -94,6 +102,11 @@ class ProbeRef:
     """Keyword arguments passed to the probe; treat as read-only.  Probe
     functions declare every accepted parameter explicitly, and the loader
     rejects params that do not fit the probe's signature."""
+
+    accept_with_advisory: tuple[Acceptance, ...] = ()
+    """What passes the probe with an advisory message; see :data:`Acceptance`.
+    For probes that read an element in
+    :data:`~.model.NO_ASSERTION_ELEMENT_IDS`."""
 
 
 @dataclass(frozen=True, kw_only=True)

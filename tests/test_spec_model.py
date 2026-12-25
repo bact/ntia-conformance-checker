@@ -552,6 +552,23 @@ def test_loader_sbom_specs(
     assert s.covers_sbom_spec("spdx3")
 
 
+@pytest.mark.parametrize(
+    ("attribute", "accept", "message"),
+    [
+        ("dependency_relationship", "true", "must be a list of distinct values from"),
+        ("dependency_relationship", "[nope]", "must be a list of distinct values from"),
+        ("author", "[no_assertion]", "needs a probe of"),
+    ],
+)
+def test_loader_rejects_acceptance(
+    tmp_path: Path, attribute: str, accept: str, message: str
+) -> None:
+    text = _GOOD.replace("attribute: author", f"attribute: {attribute}")
+    text = text.replace(", params:", f", accept_with_advisory: {accept}, params:")
+    with pytest.raises(SpecLoadError, match=f"accept_with_advisory {message}"):
+        load_spec(_write(tmp_path, text))
+
+
 def test_loader_rule_prefix(tmp_path: Path) -> None:
     text = _GOOD.replace("id: demo", "id: demo\n  rule_prefix: BOM-DEMO2026")
     s = load_spec(_write(tmp_path, text))
