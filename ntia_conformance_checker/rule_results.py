@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 _UNCOUNTED: tuple[Outcome, ...] = ("not-applicable", "out-of-scope", "not-checked")
 
 
+# Kinds of component that a system can be as well, as the reports name them.
+ROOT_KINDS = {"ai_model": "an AI model", "dataset": "a dataset"}
+
 # Keys of the JSON report of every checker, each with the element that it is about.
 JSON_KEY_ELEMENTS = {
     "componentNames": "name",
@@ -44,6 +47,23 @@ def element_id_of(rule: SpecRule) -> str:
     """
     attribute = rule.probe.params.get("attribute") if rule.probe else None
     return str(attribute or rule.element_id)
+
+
+def unread_json_keys(spec: Spec, sbom_spec: str) -> set[str]:
+    """
+    Get the keys of the JSON report about components that no rule reads.
+
+    Args:
+        spec: The spec.
+        sbom_spec: The specification of the SBOM.
+
+    Returns:
+        set[str]: The keys of ``JSON_KEY_ELEMENTS`` whose element no active rule
+            checks on ``sbom_spec``.
+    """
+    rules = (r for r in spec.active_rules() if spec.is_checked_on(r, sbom_spec))
+    read = {element_id_of(rule) for rule in rules}
+    return {key for key, element in JSON_KEY_ELEMENTS.items() if element not in read}
 
 
 def rule_relations(spec: Spec) -> dict[str, dict[str, str]]:
@@ -114,6 +134,26 @@ def roll_up_result(
         rule_id=rule_id,
         outcome="missing" if findings else "present",
         findings=findings,
+    )
+
+
+def root_of_another_kind_note(kind: str, name: str, elements: str) -> str:
+    """
+    Say that a root that is the system is a component of another kind too.
+
+    Args:
+        kind: The other kind, a key of ``ROOT_KINDS``.
+        name: The name of the root, or its SPDX ID.
+        elements: The elements of the rules about the system, joined.
+
+    Returns:
+        str: The advisory message.
+    """
+    return (
+        f"Advisory: {name!r}, a root of the SBOM, is read as {ROOT_KINDS[kind]}. "
+        "This tool reads it as the system as well, so the rules about the system "
+        f"were evaluated on it too: {elements}. This is the reading of this tool; "
+        "it is not taken from the standard."
     )
 
 

@@ -587,7 +587,7 @@ class SpecRule:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Spec:
+class Spec:  # pylint: disable=too-many-public-methods
     """A compliance standard's full rule catalogue.
 
     Shared metadata at the standard level (general help URL, taxonomy
@@ -770,6 +770,23 @@ class Spec:
         parent = self.parent_rule(rule)
         return parent is not None and parent.is_roll_up
 
+    def is_checked_on(self, rule: SpecRule, sbom_spec: str) -> bool:
+        """
+        Check if a rule is checked on an SBOM specification that the spec covers.
+
+        Args:
+            rule: An active rule of the spec.
+            sbom_spec: ``"spdx2"`` or ``"spdx3"``.
+
+        Returns:
+            bool: False if :attr:`SpecRule.not_checked_on` lists ``sbom_spec``,
+                or, for a roll-up, if that of every active sub-rule does.
+        """
+        if rule.is_roll_up:
+            subs = (r for r in self.sub_rules(rule) if r.status == "active")
+            return any(sbom_spec not in r.not_checked_on for r in subs)
+        return sbom_spec not in rule.not_checked_on
+
     def component_kinds(self, rule: SpecRule) -> tuple[str, ...]:
         """
         Get the kinds of component that a rule is about.
@@ -870,6 +887,8 @@ class Spec:
             pass
         elif rule.probe is not None:
             problem = "a roll-up must not have a probe"
+        elif rule.not_checked_on:
+            problem = "a roll-up must not have not_checked_on; set it on its sub-rules"
         elif (rule.status == "active") != bool(subs):
             problem = "a roll-up must be active if, and only if, a sub-rule is"
         elif any(r.maturity != rule.maturity for r in subs):

@@ -653,3 +653,80 @@ def test_not_checked_and_not_applicable(tmp_path: Path) -> None:
     assert not checker.compliant
     (message,) = [m.validation_message for m in checker.conformance_messages]
     assert message.endswith("the kinds that they are about: ai_model.")
+
+
+SUPPLIER = "name: require_component_attribute, params: {attribute: supplier"
+ANY_OF = """
+spec: {id: demo, title: Demo}
+categories: [{id: c, code: C, title: C}]
+rules:
+  - {number: 1, slug: demo-a, spec_category: c, aggregation: any-of}
+"""
+
+
+def _no_supplier(tmp_path: Path, rules: str) -> RuleBasedChecker:
+    """Check an SPDX 2 document without a supplier against a rule file."""
+    path = tmp_path / "demo.yaml"
+    path.write_text(rules, encoding="utf-8")
+    sbom = json.loads((DATA / "conformant_spdx2.json").read_text(encoding="utf-8"))
+    for package in sbom["packages"]:
+        package.pop("supplier", None)
+    target = tmp_path / "sbom.spdx.json"
+    target.write_text(json.dumps(sbom), encoding="utf-8")
+    return RuleBasedChecker(str(target), compliance=load_spec(path), sbom_spec="spdx2")
+
+
+def test_roll_up_without_a_checked_sub_rule(tmp_path: Path) -> None:
+    """A roll-up is not checked if no sub-rule is, and the message says why."""
+    sub = "  - {number: 1, sub: %d, slug: demo-a-%d, spec_category: c, parent: demo-a,"
+    sub += " not_checked_on: %s, probe: {%s}}}\n"
+    off = "".join(sub % (n, n, "[spdx2]", SUPPLIER) for n in (1, 2))
+    checker = _no_supplier(tmp_path, ANY_OF + off)
+    assert {r.outcome for r in checker.rule_results().values()} == {"not-checked"}
+    assert [m.validation_message for m in checker.conformance_messages] == [
+        "No requirement of 'demo' can be checked on spdx2 SBOMs."
+    ]
+    one = sub % (1, 1, "[spdx2]", SUPPLIER) + sub % (2, 2, "[spdx3]", SUPPLIER)
+    outcomes = _no_supplier(tmp_path, ANY_OF + one).rule_results().values()
+    assert [r.outcome for r in outcomes] == ["missing", "not-checked", "missing"]
+
+
+def test_unchecked_element_is_not_listed(tmp_path: Path) -> None:
+    """What no rule checks on the specification is not missing information."""
+    rule = "  - {number: %d, slug: demo-%s, spec_category: c, %s probe: {%s}}}\n"
+    rules = ANY_OF[: ANY_OF.index("  - {")]
+    rules += rule % (1, "a", "not_checked_on: [spdx2],", SUPPLIER)
+    rules += rule % (2, "b", "", SUPPLIER.replace("supplier", "name"))
+    checker = _no_supplier(tmp_path, rules)
+    assert checker.compliant and checker.components_without_suppliers
+    assert not checker.all_components_without_info
+    report = checker.output_json()
+    assert "componentSuppliers" not in report and "componentNames" in report
+
+
+def test_unchecked_rule_does_not_blame_the_system(tmp_path: Path) -> None:
+    """The advisory about a missing system leaves out what is never checked."""
+    path = tmp_path / "demo.yaml"
+    probe = SUPPLIER + ", kind: system}"
+    path.write_text(
+        ANY_OF[: ANY_OF.index("  - {")]
+        + "  - {number: 1, slug: demo-a, spec_category: c, not_checked_on: [spdx2],"
+        + f" probe: {{{probe}}}}}\n",
+        encoding="utf-8",
+    )
+    sbom = json.loads((DATA / "conformant_spdx2.json").read_text(encoding="utf-8"))
+    # The document describes a file only, which contains the package
+    sha1 = {"algorithm": "SHA1", "checksumValue": "a" * 40}
+    file = {"SPDXID": "SPDXRef-file", "fileName": "./a", "checksums": [sha1]}
+    sbom["files"] = [file]
+    sbom["relationships"][0]["relatedSpdxElement"] = "SPDXRef-file"
+    contains = {"relationshipType": "CONTAINS", "spdxElementId": "SPDXRef-file"}
+    sbom["relationships"].append({**contains, "relatedSpdxElement": "SPDXRef-app"})
+    target = tmp_path / "sbom.spdx.json"
+    target.write_text(json.dumps(sbom), encoding="utf-8")
+    checker = RuleBasedChecker(
+        str(target), compliance=load_spec(path), sbom_spec="spdx2"
+    )
+    assert checker.components_evaluated and not checker.has_components("system")
+    texts = [m.validation_message for m in checker.conformance_messages]
+    assert not any("the system" in text for text in texts)
