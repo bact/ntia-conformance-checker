@@ -19,7 +19,7 @@ from .acceptance import accept
 from .base_checker import _COMPONENT_ELEMENT_ATTRS, BaseChecker
 from .constants import DEFAULT_SBOM_SPEC
 from .model import COMPONENT_ELEMENT_IDS, Finding, RuleResult
-from .probes import lookup
+from .probes import check_params, lookup
 from .registry import get_spec
 from .report_sarif import report_sarif
 from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule
@@ -302,7 +302,7 @@ class RuleBasedChecker(BaseChecker):
             ValueError: If one does not; see :func:`.spec_probes.probe_problem`.
         """
         for rule in self._spec.rules:
-            problem = probe_problem(rule)
+            problem = probe_problem(self._spec, rule)
             if problem:
                 raise ValueError(f"{self._where(rule)}: {problem}")
 
@@ -422,7 +422,8 @@ class RuleBasedChecker(BaseChecker):
             raise ValueError(f"{where}: active rule has no probe")
         try:
             probe = lookup(ref.name)
-        except KeyError as err:
+            check_params(ref.name, ref.params)
+        except (KeyError, ValueError) as err:  # No such probe, or bad values.
             raise ValueError(f"{where}: {err.args[0]}") from err
         try:
             inspect.signature(probe).bind(self, **ref.params)

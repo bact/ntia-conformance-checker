@@ -4,7 +4,9 @@
 
 """SPDX 3.x specific data extraction adapter."""
 
-from typing import Union
+from collections.abc import Sequence
+from functools import cached_property
+from typing import Any, Union
 
 from spdx_python_model.bindings import v3_0_1 as spdx3
 from spdx_tools.spdx.validation.validation_message import (
@@ -12,85 +14,29 @@ from spdx_tools.spdx.validation.validation_message import (
     ValidationMessage,
 )
 
+from ntia_conformance_checker.graph_utils import _collect_spdx3_known_and_package_ids
 from ntia_conformance_checker.spdx3_utils import (
+    SPDX3_NONE_AND_NOASSERTION_IRIS,
     get_all_packages,
     get_spdx3_element_id,
+    get_spdx3_object_properties,
     iter_objects_with_property,
     iter_relationships_by_type,
+    split_spdx3_path_segment,
 )
 
-from .adapter_interface import SbomAdapter, is_blank_string
-
-_ELEMENT_INDIVIDUALS = spdx3.IndividualElement.NAMED_INDIVIDUALS
-_LICENSE_INDIVIDUALS = spdx3.expandedlicensing_IndividualLicensingInfo.NAMED_INDIVIDUALS
-
-# NoAssertion individuals, as full IRIs and compact names.
-# None individuals state "none", so are not blank.
-_BLANK_INDIVIDUALS: frozenset[str] = frozenset(
-    {
-        _ELEMENT_INDIVIDUALS["NoAssertionElement"],
-        _LICENSE_INDIVIDUALS["NoAssertionLicense"],
-        "NoAssertionElement",
-        "expandedlicensing_NoAssertionLicense",
-    }
+from .adapter_interface import SbomAdapter
+from .spdx3_values import (
+    _as_list,
+    _get_value,
+    _is_blank,
+    _is_blank_ref,
+    _is_stated,
+    is_blank_license_expression,
 )
 
-
-def _is_blank(value: object, noassertion: bool = False) -> bool:
-    """
-    Check whether an SPDX 3 field value should be treated as blank.
-
-    Blank means falsy (``None``, ``""``, ...) or a blank string per
-    :func:`is_blank_string`.
-
-    Args:
-        value: The field value to check.
-        noassertion: Whether ``NOASSERTION`` strings count as blank.
-
-    Returns:
-        bool: True if the value is considered blank.
-    """
-    return not value or is_blank_string(value, noassertion)
-
-
-def _is_blank_ref(value: object) -> bool:
-    """
-    Check whether an SPDX 3 element reference should be treated as blank.
-
-    A reference is blank when it is blank per :func:`_is_blank` (with
-    ``noassertion``), or when it points to ``NoAssertionElement`` or
-    ``NoAssertionLicense``, as an IRI or an element object.
-
-    Args:
-        value: The reference to check (IRI string or element object).
-
-    Returns:
-        bool: True if the reference is considered blank.
-    """
-    ref = getattr(value, "spdxId", value)
-    return _is_blank(value, noassertion=True) or (
-        isinstance(ref, str) and ref.strip() in _BLANK_INDIVIDUALS
-    )
-
-
-def is_blank_license_expression(obj: object) -> bool:
-    """
-    Check whether an object is a license expression without license information.
-
-    Args:
-        obj: The object to check, e.g. a relationship target.
-
-    Returns:
-        bool: True if ``obj`` is a ``simplelicensing_LicenseExpression`` whose
-        text is blank, ``NOASSERTION``, or names the
-        ``NoAssertionLicense`` individual.
-    """
-    if not isinstance(obj, spdx3.simplelicensing_LicenseExpression):
-        return False
-    expr = getattr(obj, "simplelicensing_licenseExpression", "")
-    return _is_blank(expr, noassertion=True) or (
-        isinstance(expr, str) and expr.strip().upper() == "NOASSERTIONLICENSE"
-    )
+# Properties for which the checker reads NOASSERTION as no value.
+_NOASSERTION_PROPERTIES = frozenset({"createdBy"})
 
 
 class Spdx3Adapter(SbomAdapter):
@@ -229,12 +175,126 @@ class Spdx3Adapter(SbomAdapter):
             if _is_blank(copyright_text, noassertion=True)
         ]
 
+    @cached_property
+    def _known_and_package_ids(self) -> tuple[set[str], set[str]]:
+        """IDs of the elements that the document defines or imports, and of
+        the packages that it defines."""
+        return _collect_spdx3_known_and_package_ids(self.object_set)
+
+    def _refers_to_something(self, ref: object) -> bool:
+        """
+        Check if a reference to an element says something.
+
+        Args:
+            ref: The reference: an element or its IRI.
+
+        Returns:
+            bool: True if the document defines or imports the element
+                and it is not a no-assertion individual or a blank license
+                expression. The none individuals count, as they state that there
+                is none.
+        """
+        ref_id = get_spdx3_element_id(ref)
+        # An element can also be nested in another object
+        found = (
+            isinstance(ref, spdx3.Element) or ref_id in self._known_and_package_ids[0]
+        )
+        return found and not (
+            self._is_blank_license(ref_id) or is_blank_license_expression(ref)
+        )
+
+    def _get_values(self, obj: object, segment: str) -> Any:
+        """
+        Get the values of a property of an SPDX 3 object, of one type if asked.
+
+        Args:
+            obj: An SPDX 3 object.
+            segment: The property name, ``name@Type`` or ``name@!Type``.
+
+        Returns:
+            Any: As ``_get_value``; with a type, the list of the objects that
+                are of it or of a subclass. A reference counts as the object
+                that it is to, which the document must define, as nothing else
+                says what type it is. With ``!Type``, the list of the values
+                that are not such an object.
+        """
+        prop, type_name = split_spdx3_path_segment(segment)
+        value = _get_value(obj, prop)
+        if not type_name:
+            return value
+        cls = spdx3.SHACLObject.CLASSES[type_name.removeprefix("!")]
+        if type_name.startswith("!"):
+            pairs = zip(_as_list(value), self._resolve(value))
+            return [item for item, found in pairs if not isinstance(found, cls)]
+        return [item for item in self._resolve(value) if isinstance(item, cls)]
+
+    def _resolve(self, value: Any) -> list[Any]:
+        """Get the values of a property as a list, each reference replaced by the
+        object that it is to, or by None if the document does not define it."""
+        return [
+            self.object_set.find_by_id(item) if isinstance(item, str) else item
+            for item in _as_list(value)
+        ]
+
+    def _has_property(self, obj: object, prop: str) -> bool:
+        """
+        Check if an object states a property.
+
+        Args:
+            obj: An SPDX 3 object.
+            prop: The property name, or ``name@Type`` (see ``_get_values``).
+
+        Returns:
+            bool: True if a value says something (see ``_has_value``), and is not
+                ``NOASSERTION`` for one of ``_NOASSERTION_PROPERTIES``.
+        """
+        name, _ = split_spdx3_path_segment(prop)
+        return self._has_value(obj, prop, name in _NOASSERTION_PROPERTIES)
+
+    def _has_value(self, obj: object, segment: str, noassertion: bool) -> bool:
+        """
+        Check if a value of a property of an object says something.
+
+        Args:
+            obj: An SPDX 3 object.
+            segment: The property name, or ``name@Type`` (see ``_get_values``).
+            noassertion: Whether ``NOASSERTION`` strings say nothing.
+
+        Returns:
+            bool: True if a value says something (see ``_is_stated``). If the
+                SPDX 3.0.1 model gives the property elements as values, one
+                does only if ``_refers_to_something``, and is not a none
+                individual if the elements are agents, as that names no one and
+                is not an agent (SPDX 3.0.1 Core/Individuals/NoneElement,
+                Core/Classes/Agent).
+        """
+        value = self._get_values(obj, segment)
+        if value is None:
+            return False
+        prop, _ = split_spdx3_path_segment(segment)
+        classes = get_spdx3_object_properties().get(prop, ())
+        if any(issubclass(cls, spdx3.Element) for cls in classes):
+            refs = _as_list(value)
+            if all(issubclass(cls, spdx3.Agent) for cls in classes):
+                none = SPDX3_NONE_AND_NOASSERTION_IRIS
+                refs = [r for r in refs if get_spdx3_element_id(r) not in none]
+            value = [r for r in refs if self._refers_to_something(r)]
+        return _is_stated(value, noassertion)
+
     def get_element_names(self) -> dict[str, str]:
         return {
             get_spdx3_element_id(element): element.name.strip()
             for element in self.object_set.foreach_type(spdx3.Element)
             if isinstance(element.name, str) and not _is_blank(element.name)
         }
+
+    def document_declares(self, properties: Sequence[str]) -> bool:
+        creation_info = getattr(self.spdx3_doc, "creationInfo", None)
+        return any(
+            self._has_property(obj, prop)
+            for obj in (self.spdx3_doc, creation_info)
+            for prop in properties
+        )
 
     def get_total_number_components(self) -> int:
         """

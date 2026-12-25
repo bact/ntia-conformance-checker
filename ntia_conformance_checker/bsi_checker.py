@@ -15,7 +15,7 @@ from spdx_tools.spdx.validation.validation_message import (
     ValidationMessage,
 )
 
-from .adapters.spdx3_adapter import is_blank_license_expression
+from .adapters.spdx3_values import is_blank_license_expression
 from .base_checker import BaseChecker
 from .spdx3_utils import (
     get_dependency_relationships_stated_completeness,

@@ -23,6 +23,7 @@ from ntia_conformance_checker import registry
 from ntia_conformance_checker.probes import _registry as probe_registry
 from ntia_conformance_checker.registry import get_spec, spec_ids
 from ntia_conformance_checker.spec import (
+    ProbeRef,
     Spec,
     SpecCategory,
     SpecMaturity,
@@ -33,6 +34,7 @@ from ntia_conformance_checker.spec_loader import (
     _UniqueKeyLoader,
     load_spec,
 )
+from ntia_conformance_checker.spec_probes import probe_problem
 
 _RULES_DIR = Path(registry.__file__).parent / "rules"
 # Rules of the BOM vocabulary, the source of truth for ids, slugs and levels
@@ -573,3 +575,13 @@ def test_loader_rule_prefix(tmp_path: Path) -> None:
     text = _GOOD.replace("id: demo", "id: demo\n  rule_prefix: BOM-DEMO2026")
     s = load_spec(_write(tmp_path, text))
     assert s.rule_id(s.rules[0]) == "BOM-DEMO2026-C-001"
+
+
+def test_probe_of_a_rule_that_is_not_active() -> None:
+    """Only an active rule runs its probe, so only then must it fit every SBOM."""
+    params = {"properties": ["name"]}
+    probe = ProbeRef(name="require_document_property", params=params)
+    spec = _demo_spec()
+    for rule in spec.rules:
+        problem = probe_problem(spec, dataclasses.replace(rule, probe=probe))
+        assert bool(problem) is (rule.status == "active")

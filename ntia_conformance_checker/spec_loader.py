@@ -372,6 +372,10 @@ def _build_probe(raw: Any, where: str) -> ProbeRef:
         raise SpecLoadError(
             f"{where}: probe.params do not fit probe {name!r}: {exc}"
         ) from exc
+    try:
+        probes.check_params(name, params)
+    except ValueError as exc:
+        raise SpecLoadError(f"{where}: probe {name!r}: {exc}") from exc
     return ProbeRef(name=name, params=dict(params), accept_with_advisory=tuple(accept))
 
 
@@ -561,7 +565,7 @@ def _check_probes(spec: Spec, path: Path) -> None:
         SpecLoadError: If one does not; see :func:`.spec_probes.probe_problem`.
     """
     for rule in spec.rules:
-        problem = probe_problem(rule)
+        problem = probe_problem(spec, rule)
         if problem:
             raise SpecLoadError(f"{path}: rule {rule.slug!r}: {problem}")
 

@@ -34,7 +34,7 @@ from .spdx3_utils import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sized
+    from collections.abc import Sequence, Sized
 
     from spdx_python_model.bindings import v3_0_1 as spdx3
     from spdx_tools.spdx.model.document import Document
@@ -397,6 +397,14 @@ class BaseChecker(ABC):
         if attr is None:
             raise ValueError(f"Cannot evaluate document element {element_id!r}")
         return bool(getattr(self, attr))
+
+    def document_declares(self, properties: Sequence[str]) -> bool:
+        """
+        Check if the document or its creation information has an SPDX 3 property.
+
+        See :meth:`.SbomAdapter.document_declares`.
+        """
+        return self.adapter.document_declares(properties)
 
     def check_doc_version(self) -> bool:
         """Check if the document's specification version exists."""

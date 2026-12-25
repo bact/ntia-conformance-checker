@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import lru_cache
+from keyword import iskeyword
 from typing import TYPE_CHECKING, Any, Union
 
 from spdx_python_model.bindings import v3_0_1 as spdx3
@@ -41,6 +43,151 @@ SPDX3_INDIVIDUAL_ELEMENT_IRIS: frozenset[str] = (
     SPDX3_NONE_AND_NOASSERTION_IRIS
     | frozenset(spdx3.Organization.NAMED_INDIVIDUALS.values())
 )
+
+
+def get_spdx3_property_names(*classes: type[spdx3.SHACLObject]) -> frozenset[str]:
+    """
+    Get the names of the properties that SPDX 3 classes have.
+
+    Args:
+        classes: Classes of the SPDX 3 model bindings; not abstract.
+
+    Returns:
+        frozenset[str]: Names as in SPDX 3 JSON, such as ``ai_typeOfModel``,
+            of the properties that any of the classes has or inherits, except
+            ``spdxId``, which the bindings treat as the identifier of the
+            object. See :func:`get_spdx3_attribute_name` to read one.
+    """
+    return frozenset(
+        name
+        for cls in classes
+        for _, iri, name in cls().property_keys()
+        if name and iri != "@id"
+    )
+
+
+def get_spdx3_attribute_name(prop: str) -> str:
+    """
+    Get the name that a property has in the SPDX 3 model bindings.
+
+    Args:
+        prop: A property name as in SPDX 3 JSON.
+
+    Returns:
+        str: The name of the Python attribute: the same, with ``_`` added if it
+            is a Python keyword, as in ``from_`` (SPDX 3.0.1
+            Core/Properties/from) and ``import_`` (Core/Properties/import).
+    """
+    return f"{prop}_" if iskeyword(prop) else prop
+
+
+def _accepts(obj: spdx3.SHACLObject, prop: str, value: object) -> bool:
+    """
+    Check if a property can have a value, by setting it.
+
+    Args:
+        obj: An object that has the property; it is changed.
+        prop: The property name as in SPDX 3 JSON.
+        value: The value.
+
+    Returns:
+        bool: True if the bindings accept the value.
+    """
+    attribute = get_spdx3_attribute_name(prop)
+    is_list = isinstance(getattr(obj, attribute), spdx3.ListProxy)
+    try:
+        setattr(obj, attribute, [value] if is_list else value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def get_spdx3_concrete_classes(
+    *bases: type[spdx3.SHACLObject],
+) -> tuple[type[spdx3.SHACLObject], ...]:
+    """
+    Get the classes that an object of some SPDX 3 classes can have.
+
+    Args:
+        bases: Classes of the SPDX 3 model bindings.
+
+    Returns:
+        tuple[type[spdx3.SHACLObject], ...]: The classes and their subclasses,
+            without the abstract ones.
+    """
+    return tuple(
+        cls
+        for name, cls in spdx3.SHACLObject.CLASSES.items()
+        if "://" in name and issubclass(cls, bases) and not cls.IS_ABSTRACT
+    )
+
+
+@lru_cache(maxsize=None)
+def _sample_objects() -> tuple[spdx3.SHACLObject, ...]:
+    """
+    Make an empty object of each SPDX 3 class that is not abstract.
+
+    Returns:
+        tuple[spdx3.SHACLObject, ...]: The objects. Treat as read-only.
+    """
+    return tuple(cls() for cls in get_spdx3_concrete_classes(spdx3.SHACLObject))
+
+
+def get_spdx3_range_classes(
+    cls: type[spdx3.SHACLObject], prop: str
+) -> tuple[type[spdx3.SHACLObject], ...]:
+    """
+    Get the classes of the objects that a property of an SPDX 3 class can have.
+
+    Args:
+        cls: A class of the SPDX 3 model bindings; not abstract.
+        prop: A property name as in SPDX 3 JSON.
+
+    Returns:
+        tuple[type[spdx3.SHACLObject], ...]: The classes, subclasses included,
+            that are not abstract. Empty if the class does not have the
+            property or its values are not objects.
+    """
+    if prop not in get_spdx3_property_names(cls):
+        return ()
+    obj = cls()
+    return tuple(type(s) for s in _sample_objects() if _accepts(obj, prop, s))
+
+
+@lru_cache(maxsize=None)
+def get_spdx3_object_properties() -> dict[str, tuple[type[spdx3.SHACLObject], ...]]:
+    """
+    Get the properties whose values are objects, of any SPDX 3 class.
+
+    Returns:
+        dict[str, tuple[type[spdx3.SHACLObject], ...]]: Property name as in SPDX
+            3 JSON to the classes of its values, as in
+            :func:`get_spdx3_range_classes`. A property has the same range in
+            every class of SPDX 3.0.1 that has it. Treat as read-only.
+    """
+    owners = {
+        name: type(obj)
+        for obj in _sample_objects()
+        for name in get_spdx3_property_names(type(obj))
+    }
+    ranges = {name: get_spdx3_range_classes(cls, name) for name, cls in owners.items()}
+    return {name: classes for name, classes in ranges.items() if classes}
+
+
+def split_spdx3_path_segment(segment: str) -> tuple[str, str]:
+    """
+    Split a property that a rule names into its name and a type.
+
+    Args:
+        segment: ``name``, ``name@Type`` or ``name@!Type``.
+
+    Returns:
+        tuple[str, str]: The property name, and the type that its value must be,
+            or must not be if it starts with ``!``; the type is empty if there
+            is none.
+    """
+    name, _, type_name = segment.partition("@")
+    return name, type_name
 
 
 def get_spdx3_element_id(value: Any) -> str:

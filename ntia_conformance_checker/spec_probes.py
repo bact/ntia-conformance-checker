@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, get_args
 
+from .constants import SUPPORTED_SBOM_SPECS
 from .model import NO_ASSERTION_ELEMENT_IDS
+from .probes import runs_on
 from .spec import Acceptance
 
 if TYPE_CHECKING:
-    from .spec import ProbeRef, SpecRule
+    from .spec import ProbeRef, Spec, SpecRule
 
 
 def acceptance_values_problem(values: object) -> str:
@@ -62,17 +64,43 @@ def _acceptance_problem(ref: ProbeRef) -> str:
     return problem
 
 
-def probe_problem(rule: SpecRule) -> str:
+def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
+    """
+    Find an SBOM specification that a rule is checked on with a probe that does
+    not read it.
+
+    Args:
+        spec: The spec of the rule.
+        rule: A rule of the spec.
+
+    Returns:
+        str: The problem; empty if there is none, or the rule is not active.
+    """
+    if rule.status != "active":
+        return ""
+    for sbom_spec in filter(spec.covers_sbom_spec, sorted(SUPPORTED_SBOM_SPECS)):
+        ref = rule.probe
+        if ref and not runs_on(ref.name, sbom_spec):
+            return (
+                f"probe {ref.name!r} reads SPDX 3 only, but would run on "
+                f"{sbom_spec!r}; set sbom_specs to ['spdx3']"
+            )
+    return ""
+
+
+def probe_problem(spec: Spec, rule: SpecRule) -> str:
     """
     Find what is wrong with the probe of a rule.
 
     Args:
+        spec: The spec of the rule.
         rule: A rule of the spec.
 
     Returns:
-        str: The problem; empty if there is none. A probe with
-            ``accept_with_advisory`` fits :func:`_acceptance_problem`.
+        str: The first problem; empty if there is none. A probe with
+            ``accept_with_advisory`` fits :func:`_acceptance_problem`. A probe
+            that reads SPDX 3 only does not run on another specification.
     """
     if rule.probe is None:
         return ""
-    return _acceptance_problem(rule.probe)
+    return _acceptance_problem(rule.probe) or _sbom_spec_problem(spec, rule)

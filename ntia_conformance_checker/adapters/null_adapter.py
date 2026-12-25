@@ -4,6 +4,8 @@
 
 """Adapter for when parsing fails."""
 
+from collections.abc import Sequence
+
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
 
 from .adapter_interface import SbomAdapter
@@ -53,6 +55,9 @@ class NullAdapter(SbomAdapter):
         self, reachable_ids: set[str]
     ) -> list[tuple[str, str]]:
         return []
+
+    def document_declares(self, properties: Sequence[str]) -> bool:
+        return False
 
     def get_total_number_components(self) -> int:
         return 0

@@ -44,6 +44,11 @@ and this project adheres to [Semantic Versioning][semver].
   problems in the SBOM document; `ntia` and `fsct3` also report their rules and
   the result of each one. The SBOM is located by its path relative to the
   working directory, or by its file name if it is outside
+- Probe of the SPDX 3 properties of the document for rule files,
+  `require_document_property`, documented in
+  `ntia_conformance_checker/rules/README.md`. A rule can ask for a value that is or
+  is not of a type (`name@Type`, `name@!Type`). Unknown names, and the probe in a
+  rule that would run it on SPDX 2, are errors when the file is loaded ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - `accept_with_advisory`: what passes with an advisory message, which does not
     affect the verdict: "no assertion" (`no_assertion`)

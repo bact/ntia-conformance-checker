@@ -5,8 +5,14 @@
 """Blueprint interface for SBOM adapters."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 
 from spdx_tools.spdx.validation.validation_message import ValidationMessage
+
+_SPDX3_ONLY = (
+    "Cannot evaluate an SPDX 3 property on this SBOM; "
+    "limit the spec with sbom_specs: [spdx3]"
+)
 
 
 def is_blank_string(value: object, noassertion: bool = False) -> bool:
@@ -141,6 +147,22 @@ class SbomAdapter(ABC):
                 out.
         """
         return {}
+
+    def document_declares(self, properties: Sequence[str]) -> bool:
+        """
+        Check if the document or its creation information has an SPDX 3 property.
+
+        Args:
+            properties: SPDX 3 property names, or ``name@Type``, for a value of
+                that type.
+
+        Returns:
+            bool: True if at least one of the properties has a value.
+
+        Raises:
+            ValueError: If the SBOM is not SPDX 3.
+        """
+        raise ValueError(_SPDX3_ONLY)
 
     @abstractmethod
     def get_total_number_components(self) -> int:
