@@ -267,6 +267,10 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
             ("email", "a@example.com", "Agent"): False,
         }.items()
     },
+    **{
+        f"filename {name}": (_set("file-01", name=name), set())
+        for name in ("NoAssertionElement", NO_ASSERTION, "NOASSERTION", "NONE")
+    },
     "no creator": (_set("package-01", originatedBy=None), {"COMP-001"}),
     "undefined creator": (_drop("person-01"), {"COMP-001"}),
     "supplier is no creator": (
