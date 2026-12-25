@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning][semver].
 - In the probes of SPDX 3 properties: `name=text` asks for one text, such as
   `comment=reviewed`, and `value_forms` for an external identifier or reference
   that looks like an `email` address or a `url` ([#NNN])
+- Rule files: a spec can define kinds of component of its own in `spec.kinds`, by
+  `types` and by conditions (`any_of`: `linked`, `has`, `relationship`), for rules that
+  it asks only of some components. An advisory can name the others
+  (`others_advisory`) ([#NNN])
 - In the `probe` of a rule in a rule file ([#NNN]):
   - an override under the id of an SBOM specification (`spdx2` or `spdx3`): a
     probe that evaluates the rule on it instead. Every report takes its result

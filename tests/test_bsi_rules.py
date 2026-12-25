@@ -30,9 +30,13 @@ LISTS = {
     "COMP-001": "components_without_creators",
     "COMP-002": "components_without_names",
     "COMP-003": "components_without_versions",
+    "COMP-004": "components_without_filenames",
     "COMP-005": "components_without_dependency_completeness",
     "COMP-006": "components_without_concluded_licenses",
+    "COMP-007": "components_without_sha512_hashes",
+    "COMP-010": "components_without_structured_prop",
     "COMP-011": "components_without_source_code_uris",
+    "COMP-012": "components_without_deployable_uris",
     "COMP-013": "components_without_unique_identifiers",
     "COMP-014": "components_without_original_licenses",
     "COMP-015": "components_without_effective_licenses",
@@ -41,7 +45,14 @@ LISTS = {
     "COMP-018": "components_without_bom_references",
 }
 NOT_CHECKED = {"FMT-002", "COMP-008", "COMP-009"}
-REQUIRED = {"FMT-001", "COMP-001", "COMP-002", "COMP-003", "COMP-005", "COMP-006"}
+REQUIRED = {
+    "FMT-001",
+    *(f"COMP-{number:03}" for number in (1, 2, 3, 4, 5, 6, 7, 10)),
+}
+# The rules about a component that has a file, and those about a file that the SBOM
+# defines
+OF_DEFINED_FILE = {"COMP-007", "COMP-010", "COMP-012"}
+OF_FILE = {"COMP-004", *OF_DEFINED_FILE}
 
 Graph = list[dict[str, Any]]
 Edit = Callable[[Graph], None]
@@ -83,11 +94,18 @@ def _compare(path: Path, *excepted: str) -> set[str]:
         "unknown_pointer_edges",
     ):
         assert getattr(old, name) == getattr(new, name)
-    # The verdict of BSIChecker on what these rules are about. A document with
-    # validation messages is never conformant (exception X3).
-    met = bool(old.doc) and not (failing & REQUIRED or old.has_unknown_pointers)
+    assert _logical(old) == _logical(new)
+    # The verdict of BSIChecker on what these rules are about, with the exceptions. A
+    # document with validation messages is never conformant (exception X3).
+    met = bool(old.doc) and not (missing & REQUIRED or old.has_unknown_pointers)
     assert new.compliant is (met and not old.validation_messages)
     return missing
+
+
+def _logical(checker: BSIChecker | RuleBasedChecker) -> list[str]:
+    """Get the advisory on the components that are read as logical."""
+    texts = [m.validation_message for m in checker.conformance_messages]
+    return [text for text in texts if "logical components" in text]
 
 
 def _write(tmp_path: Path, edit: Edit) -> Path:
@@ -193,7 +211,16 @@ def _add_second(graph: Graph) -> None:
     _set("sbom-01", rootElement=[BASE + "package-01", BASE + "package-02"])(graph)
 
 
+def _files(*names: str) -> Edit:
+    """Link the package to files with these names, and with nothing else."""
+    return _all(
+        *(_add("software_File", f"f{i}", name=name) for i, name in enumerate(names)),
+        _set("rel-01", to=[f"{BASE}f{i}" for i, _ in enumerate(names)]),
+    )
+
+
 DEPENDENCY = "rel-dependency-01"
+NONE = "https://spdx.org/rdf/3.0.1/terms/Core/NoneElement"
 NO_ASSERTION = "https://spdx.org/rdf/3.0.1/terms/Core/NoAssertionElement"
 LICENSE = "expandedlicensing_ListedLicense"
 TEXT = "simplelicensing_SimpleLicensingText"
@@ -220,7 +247,7 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
         _set("package-01", software_packageVersion=" "),
         {"COMP-003"},
     ),
-    "second component": (_add_second, FIELDS - {"COMP-002"}),
+    "second component": (_add_second, FIELDS - {"COMP-002"} - OF_FILE),
     "no component": (_drop("package-01"), set(FIELDS)),
     "floating component": (_add("software_Package", "package-02"), set()),
     **{
@@ -283,6 +310,76 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
         _depends("rel-2", relationshipType="other", comment="x"),
         set(),
     ),
+    "no filename": (_set("file-01", name=None), {"COMP-004"}),
+    "blank filename": (_set("file-01", name=" "), {"COMP-004"}),
+    "filename NOASSERTION": (_set("file-01", name="NOASSERTION"), set()),
+    "path as filename": (_set("file-01", name="/usr/bin/x"), set()),
+    "one of two files": (_files("", "x"), OF_DEFINED_FILE),
+    "file of a floating component": (
+        _all(_add("software_Package", "p"), _set("rel-01", **{"from": BASE + "p"})),
+        set(),
+    ),
+    "link in the other direction": (
+        _set("rel-01", **{"from": BASE + "file-01", "to": [BASE + "package-01"]}),
+        set(),
+    ),
+    **{
+        f"file {to}": (_set("rel-01", to=to), missing)
+        for to, missing in (
+            (list[str](), set[str]()),
+            ([NONE], set()),
+            ([NONE, BASE + "ghost"], {"COMP-004"}),
+            ([NONE, BASE + "file-01"], set()),
+            ([NO_ASSERTION], {"COMP-004"}),
+            ([BASE + "ghost"], {"COMP-004"}),
+            ([BASE + "package-01"], {"COMP-004"}),
+            ([BASE + "license-01"], {"COMP-004"}),
+        )
+    },
+    **{
+        f"no file, {key} {purpose}": (
+            _all(_drop("rel-01"), _set("package-01", **{key: value})),
+            {"COMP-004"} if purpose in ("executable", "archive") else set(),
+        )
+        for purpose in ("executable", "archive", "container", "file")
+        for key, value in (
+            ("software_primaryPurpose", purpose),
+            ("software_additionalPurpose", ["data", purpose]),
+        )
+    },
+    "no hash": (_set("file-01", verifiedUsing=None), {"COMP-007"}),
+    "sha256": (_hash("file-01", "sha256", "a" * 64), {"COMP-007"}),
+    "hash of the package": (
+        _all(
+            _set("file-01", verifiedUsing=None),
+            _hash("package-01", "sha512", "a" * 128),
+        ),
+        {"COMP-007"},
+    ),
+    "no purpose": (
+        _set("file-01", software_additionalPurpose=None),
+        {"COMP-010"},
+    ),
+    "container as primary purpose": (
+        _set(
+            "file-01",
+            software_primaryPurpose="container",
+            software_additionalPurpose=["archive"],
+        ),
+        {"COMP-010"},
+    ),
+    "firmware": (_set("file-01", software_additionalPurpose=["firmware"]), set()),
+    "deployable, another type": (
+        _ref("file-01", "sourceArtifact", "urn:x"),
+        {"COMP-012"},
+    ),
+    "download location": (
+        _all(
+            _set("file-01", externalRef=None),
+            _set("package-01", software_downloadLocation="https://example.com/x"),
+        ),
+        {"COMP-012"},
+    ),
     "no concluded license": (_drop("rel-02"), {"COMP-006"}),
     "no assertion": (_expression("NOASSERTION"), {"COMP-006"}),
     "NONE as expression": (_expression("NONE"), set()),
@@ -336,7 +433,13 @@ CASES: dict[str, tuple[Edit, set[str]]] = {
 # license is the text of Table 12, and no more. Exception X5: a component is no
 # evidence for itself.
 EXCEPTIONS: dict[str, tuple[Edit, set[str]]] = {
-    "X1": (_hash("source-01", "sha512", "not a hash!"), {"COMP-016"}),
+    "X1 source": (_hash("source-01", "sha512", "not a hash!"), {"COMP-016"}),
+    "X1 file": (_hash("file-01", "sha512", "not a hash!"), {"COMP-007"}),
+    "X2 binaryArtifact, no locator": (_ref("file-01", "binaryArtifact"), {"COMP-012"}),
+    "X2 binaryArtifact, locator NONE": (
+        _ref("file-01", "binaryArtifact", "NONE"),
+        {"COMP-012"},
+    ),
     "X2 source, locator NONE": (
         _ref("source-01", "sourceArtifact", "NONE"),
         {"COMP-011"},
@@ -376,11 +479,12 @@ def test_same_results(tmp_path: Path, case: str) -> None:
 
 @pytest.mark.parametrize("case", EXCEPTIONS)
 def test_exceptions(tmp_path: Path, case: str) -> None:
-    """The exceptions fail rules that do not affect the verdict."""
+    """Only an exception about a required field affects the verdict."""
     edit, rules = EXCEPTIONS[case]
     path = _write(tmp_path, edit)
     assert _compare(path, *rules) == rules
-    assert RuleBasedChecker(str(path), compliance=SPEC, sbom_spec="spdx3").compliant
+    checker = RuleBasedChecker(str(path), compliance=SPEC, sbom_spec="spdx3")
+    assert checker.compliant is not bool(rules & REQUIRED)
 
 
 def test_exception_x3(tmp_path: Path) -> None:
@@ -421,10 +525,11 @@ def test_spdx2(path: str) -> None:
 
 def _mutate(graph: Graph, rng: random.Random) -> None:
     """Remove an object or a property, point a relationship elsewhere, or change
-    its type or the external identifier of an object."""
+    its type, the external identifier of an object or the purpose of an artifact."""
     obj = rng.choice(graph)
     ids = [o["spdxId"] for o in graph if "spdxId" in o]
-    action = rng.choice(["object", "property", "blank", "to", "from", "kind"])
+    actions = ["object", "property", "blank", "to", "from", "kind", "file", "file"]
+    action = rng.choice(actions)
     keys = sorted(obj.keys() - {"type", "@id", "spdxId", "creationInfo"})
     texts = [key for key in keys if isinstance(obj[key], str)]
     if action == "object" and obj["type"] not in ("CreationInfo", "SpdxDocument"):
@@ -436,11 +541,43 @@ def _mutate(graph: Graph, rng: random.Random) -> None:
     elif action in obj:
         obj[action] = [rng.choice(ids)] if action == "to" else rng.choice(ids)
     elif action == "kind" and "relationshipType" in obj:
-        obj["relationshipType"] = rng.choice(["contains", "dependsOn", "other"])
+        types = ["contains", "dependsOn", "other", "hasDistributionArtifact"]
+        obj["relationshipType"] = rng.choice(types)
     elif action == "kind" and "externalIdentifier" in obj:
         type_ = rng.choice(["email", "urlScheme", "other", "securityOther", "gitoid"])
         text = rng.choice(["a@example.com", "https://example.com", "x"])
         _identifier(type_, text, obj["spdxId"][len(BASE) :])(graph)
+    elif action == "file":
+        _mutate_file(graph, rng)
+
+
+def _mutate_file(graph: Graph, rng: random.Random) -> None:
+    """Link a package to a file, to none or to one that is not defined; or change
+    the purpose of an artifact or what a file states."""
+    packages, files = (
+        [o for o in graph if o["type"] == f"software_{name}"]
+        for name in ("Package", "File")
+    )
+    action = rng.choice(["link", "primary", "additional", "hash", "ref"])
+    if action == "link" and packages:
+        ends = [NONE, BASE + "ghost", *(o["spdxId"] for o in files)]
+        _add(
+            "Relationship",
+            f"link-{len(graph)}",
+            relationshipType="hasDistributionArtifact",
+            to=rng.sample(ends, rng.randint(1, 2)),
+            **{"from": rng.choice(packages)["spdxId"]},
+        )(graph)
+    elif action in ("primary", "additional") and (packages or files):
+        purpose = rng.choice(["archive", "executable", "firmware", "file"])
+        value = purpose if action == "primary" else [purpose]
+        rng.choice(packages + files)[f"software_{action}Purpose"] = value
+    elif action == "hash" and files:
+        algorithm = rng.choice(["sha512", "sha256"])
+        _hash(rng.choice(files)["spdxId"][len(BASE) :], algorithm, "a" * 128)(graph)
+    elif action == "ref" and files:
+        type_ = rng.choice(["binaryArtifact", "sourceArtifact"])
+        _ref(rng.choice(files)["spdxId"][len(BASE) :], type_, "urn:x")(graph)
 
 
 @pytest.mark.parametrize("seed", range(50))

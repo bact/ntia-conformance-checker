@@ -29,13 +29,16 @@ from .report_sarif import report_sarif
 from .rule_results import (
     ROOT_KINDS,
     element_id_of,
+    no_component_finding,
     no_system_note,
+    others_advisories,
     roll_up_result,
     root_of_another_kind_note,
     rule_relations,
     unread_json_keys,
 )
-from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule, check_kinds
+from .spec import Acceptance, ProbeRef, Provision, Spec, SpecRule
+from .spec_kinds import check_kinds
 from .spec_probes import probe_problem
 
 if TYPE_CHECKING:
@@ -137,6 +140,7 @@ class RuleBasedChecker(BaseChecker):
         self._report_advisory()
         self._report_no_system()
         self._report_roots_of_another_kind()
+        self._report_other_components()
         self._sort_components_by_provision()
         rows = [
             rule
@@ -338,7 +342,7 @@ class RuleBasedChecker(BaseChecker):
         Raises:
             ValueError: If a rule id cannot be composed, two rules share one,
                 a sub-rule does not fit its parent, or
-                :func:`~.spec.check_kinds` does not accept the kinds.
+                :func:`~.spec_kinds.check_kinds` does not accept the kinds.
         """
         try:
             ids = [self._spec.rule_id(rule) for rule in self._spec.rules]
@@ -561,6 +565,22 @@ class RuleBasedChecker(BaseChecker):
                     root_of_another_kind_note(kind, name or spdx_id, elements),
                     ValidationContext(spdx_id=spdx_id),
                 )
+            )
+
+    def _report_other_components(self) -> None:
+        """Add the advisories on the components that are not of a kind that a rule
+        is about; see :attr:`~.spec.SpecKind.others_advisory`."""
+        if not self._spec.covers_sbom_spec(self.sbom_spec):
+            return
+        rules = self._spec.active_rules(self._maturity)
+        kinds = {kind for rule in rules for kind in self._spec.component_kinds(rule)}
+        for text in others_advisories(
+            (kind for kind in self._spec.kinds if kind.name in kinds),
+            self.adapter,
+            self.reachable_component_ids,
+        ):
+            self._conformance_messages.append(
+                ValidationMessage(text, ValidationContext())
             )
 
     def _sort_components_by_provision(self) -> None:
@@ -876,32 +896,6 @@ class RuleBasedChecker(BaseChecker):
             ValidationMessage(f"{text}.", ValidationContext())
         )
 
-    def _no_component_finding(self, kind: str) -> Finding | None:
-        """
-        Explain why no component of a kind was evaluated, if that is a defect.
-
-        Args:
-            kind: A kind of component that no reachable component has.
-
-        Returns:
-            Finding | None: What is wrong, as an SBOM states a system, and
-                a component must be reachable from the root to be checked. None
-                if every root package is one that the spec does not read as the
-                system, or if the SBOM has no component of the kind and the
-                spec does not require one (:attr:`~.spec.Spec.required_kinds`).
-        """
-        if kind == "system" and self.adapter.has_only_excluded_roots(kind):
-            return None
-        if kind == "system":
-            note = no_system_note(self._spec.kinds)
-        elif self.adapter.get_components_of_kind(kind, reachable_ids=None):
-            note = f"No component of kind {kind!r} is reachable from the SBOM root."
-        elif kind in self._spec.required_kinds:
-            note = f"The SBOM has no component of kind {kind!r}."
-        else:
-            return None
-        return Finding(component_id="document", note=note)
-
     def _all_results(self) -> dict[str, RuleResult]:
         """
         Evaluate the rules of the spec, roll-ups after the other rules.
@@ -971,7 +965,7 @@ class RuleBasedChecker(BaseChecker):
             and "component" not in kinds  # A component was evaluated
             and not any(self.has_components(kind) for kind in kinds)
         ):
-            reasons = (self._no_component_finding(kind) for kind in kinds)
+            reasons = (no_component_finding(self._spec, self.adapter, k) for k in kinds)
             finding = next((reason for reason in reasons if reason), None)
             if finding is None:
                 # Without a finding, a rule about the system has none to be asked of

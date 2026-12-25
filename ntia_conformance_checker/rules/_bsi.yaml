@@ -29,6 +29,35 @@ spec:
   title: BSI TR-03183-2 v2.1.0
   uri: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
   sbom_specs: [spdx3]            # §4: SPDX 3.0.1 or higher
+  # A logical component (§3.2.2) needs none of the fields about a file: filename, hash,
+  # structured property, URI of the deployable form. SPDX has no mark for it. Table 9
+  # and Table 11 have the file at `hasDistributionArtifact`, so a component without it
+  # is read as logical.
+  kinds:
+    # `linked`: a file that the SBOM does not define has no filename in it, but the
+    # component has a file. The purposes are those of "a single executable file or an
+    # archive file", which §3.2.1 tells from a logical component.
+    file_component:
+      types: [software_Package]
+      any_of:
+        - linked: [hasDistributionArtifact]
+        - has:
+            - software_primaryPurpose/executable
+            - software_primaryPurpose/archive
+            - software_additionalPurpose/executable
+            - software_additionalPurpose/archive
+      others_advisory: >-
+        no distribution file is linked, so these components are treated as logical
+        components and their filename, hash and file properties are not checked (BSI
+        TR-03183-2 v2.1.0 §3.2.2); link the file if one is an executable or archive
+        file (§5.2.2)
+    # The other fields are properties of the file, so the SBOM must define it.
+    component_with_file:
+      types: [software_Package]
+      any_of:
+        - relationship:
+            relationships: [hasDistributionArtifact]
+            target: { types: [software_File] }
   taxonomies:
     category: bsi-sbom-requirements
     clause: bsi-clauses
@@ -135,6 +164,23 @@ rules:
       params: { attribute: version }
     json_key: componentVersions
 
+  # Table 3 "Filename of the component"; Table 9: the `name` of the `software_File` at
+  # `hasDistributionArtifact`. That it is "not its file system path" is not checked.
+  - number: 4
+    slug: bsi-component-filename-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: filename of the component
+    competency_question: Distribution Filenames
+    warning: An SBOM component that is a file must have its filename.
+    probe:
+      name: require_relationship
+      params:
+        kind: file_component
+        relationships: [hasDistributionArtifact]
+        target: { types: [software_File], has: [name] }
+
   # Table 3 "Dependencies on other components": "the completeness of this enumeration
   # MUST be clearly indicated"; Table 9: `contains` or `dependsOn` with a
   # `completeness`, of which `noAssertion` is one. Each such relationship is part of
@@ -175,6 +221,25 @@ rules:
         relationships: [hasConcludedLicense]
         target: { types: [simplelicensing_LicenseExpression] }
 
+  # Table 3 "Hash value of the deployable component", "as SHA-512"; Table 9: a `sha512`
+  # `Hash` in `verifiedUsing` of the file.
+  - number: 7
+    slug: bsi-component-deployable-hash-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: hash value of the deployable component
+    competency_question: Deployable Component Hashes
+    warning: An SBOM component that is a file must have its SHA-512 hash value.
+    probe:
+      name: require_relationship
+      params:
+        kind: component_with_file
+        relationships: [hasDistributionArtifact]
+        target:
+          types: [software_File]
+          has: [verifiedUsing@Hash.algorithm/sha512]
+
   # Table 3 "Executable property" and "Archive property". Not checked: Table 9 says
   # "do not add it" for a component that is not executable, or not an archive, so a
   # missing purpose does not tell "no" from "not stated".
@@ -197,6 +262,27 @@ rules:
     competency_question: Archive Properties
     warning: An SBOM component must state whether it is an archive.
     status: catalogue-only
+
+  # Table 3 "Structured property"; Table 9: `software_additionalPurpose` of the file has
+  # `container` if it is structured, else `firmware`. That it has only one is not checked.
+  - number: 10
+    slug: bsi-component-structured-prop-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.2"
+    spec_clause_name: Required data fields for each component
+    element_description: structured property
+    competency_question: Structured Properties
+    warning: An SBOM component that is a file must state whether it is structured.
+    probe:
+      name: require_relationship
+      params:
+        kind: component_with_file
+        relationships: [hasDistributionArtifact]
+        target:
+          types: [software_File]
+          has:
+            - software_additionalPurpose/container
+            - software_additionalPurpose/firmware
 
   # ---- Additional data fields for each component (§5.2.4 Table 5) ------
 
@@ -222,6 +308,25 @@ rules:
           types: [software_SoftwareArtifact]
           has_all: [software_primaryPurpose/source]
           has: [externalRef/sourceArtifact, externalRef/vcs]
+
+  # Table 5 "URI of the deployable form of the component"; Table 11: `binaryArtifact` of
+  # the file, which SPDX 3.0.1 has as a type of `externalRef`
+  # (Core/Vocabularies/ExternalRefType).
+  - number: 12
+    slug: bsi-component-deployable-uri-missing
+    spec_category: component-data-field
+    spec_clause_number: "5.2.4"
+    spec_clause_name: Additional data fields for each component
+    element_description: URI of the deployable form of the component
+    competency_question: Deployable Form URIs (Warning)
+    warning: An SBOM component must have the URI of its deployable form, if it exists.
+    provision: recommendation
+    probe:
+      name: require_relationship
+      params:
+        kind: component_with_file
+        relationships: [hasDistributionArtifact]
+        target: { types: [software_File], has: [externalRef/binaryArtifact] }
 
   # Table 5 "Other unique identifiers"; Table 11: `externalIdentifier` of one of these
   # types.

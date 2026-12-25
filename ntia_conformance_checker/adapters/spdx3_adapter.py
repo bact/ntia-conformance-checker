@@ -359,7 +359,7 @@ class Spdx3Adapter(SbomAdapter):
         Get the classes that say if a package can be of a kind.
 
         Args:
-            kind: A key of ``SPDX3_KIND_CLASSES``.
+            kind: A key of ``SPDX3_KIND_CLASSES``, or a kind of :meth:`define_kind`.
 
         Returns:
             tuple[tuple[type, ...], tuple[type, ...]]: The classes that the
@@ -382,7 +382,7 @@ class Spdx3Adapter(SbomAdapter):
         Retrieve the packages of a kind.
 
         Args:
-            kind: A key of ``SPDX3_KIND_CLASSES``.
+            kind: A key of ``SPDX3_KIND_CLASSES``, or a kind of :meth:`define_kind`.
             reachable_ids: Only packages with these IDs; None for any.
 
         Returns:
@@ -397,10 +397,14 @@ class Spdx3Adapter(SbomAdapter):
         ]
         if kind == "ai_model":
             packages = [p for p in packages if _is_model(p)]
-        elif kind == "system":
+        defined = self._kinds.get(kind)
+        if kind == "system" or (defined and defined.root):
             packages = [
                 p for p in packages if get_spdx3_element_id(p) in self._root_ids
             ]
+        if defined and defined.any_of:
+            ids = self._ids_meeting(defined, reachable_ids)
+            packages = [p for p in packages if get_spdx3_element_id(p) in ids]
         entries = [
             ((p.name or "").strip(), get_spdx3_element_id(p).strip(), p)
             for p in packages
@@ -409,6 +413,59 @@ class Spdx3Adapter(SbomAdapter):
             (e for e in entries if reachable_ids is None or e[1] in reachable_ids),
             key=lambda entry: entry[:2],
         )
+
+    def _ids_meeting(self, kind: SpecKind, reachable_ids: set[str] | None) -> set[str]:
+        """
+        Get the IDs of the packages that meet a condition of a kind.
+
+        Args:
+            kind: A kind with :attr:`~.spec.SpecKind.any_of`.
+            reachable_ids: IDs of the components that the root reaches; what the
+                others state is ignored. None: none is.
+
+        Returns:
+            set[str]: The IDs. Imported elements count as in the SBOM, also in an
+                adapter :meth:`without_imported`, as they say what the kind of a
+                component is, not that the component meets a rule.
+        """
+        adapter = self
+        if not self._count_imported:
+            adapter = Spdx3Adapter(self.object_set, self.spdx3_doc)
+        packages = self._known_and_package_ids[1]
+        floating_ids = set() if reachable_ids is None else packages - reachable_ids
+        ids: set[str] = set()
+        for condition in kind.conditions:
+            ids |= adapter.get_package_ids_matching(condition, floating_ids)
+        return ids
+
+    def get_package_ids_matching(
+        self, pattern: ElementPattern, floating_ids: set[str]
+    ) -> set[str]:
+        """
+        Get the IDs of the packages that match a pattern.
+
+        Args:
+            pattern: What the package must be, all of it.
+            floating_ids: See :meth:`_levels`.
+
+        Returns:
+            set[str]: The IDs.
+        """
+        none_iri = spdx3.IndividualElement.NAMED_INDIVIDUALS["NoneElement"]
+        linked_ids = {
+            from_id
+            for _, from_id, to_id in self._links(pattern.linked)
+            if to_id != none_iri
+        }
+        nested = pattern.relationship
+        levels = self._levels(nested, floating_ids) if nested else []
+        return {
+            spdx_id
+            for spdx_id in self._known_and_package_ids[1]
+            if (not pattern.linked or spdx_id in linked_ids)
+            and self._matches(spdx_id, pattern)
+            and _has_walk(spdx_id, levels, frozenset())
+        }
 
     def _is_known(self, spdx_id: str) -> bool:
         """Check if the document or the SPDX 3 model defines an element, or, if
@@ -701,7 +758,8 @@ class Spdx3Adapter(SbomAdapter):
 
     def _matches(self, spdx_id: str, pattern: ElementPattern) -> bool:
         """
-        Check if an element matches a pattern, but for ``pattern.relationship``.
+        Check if an element matches a pattern, but for ``pattern.relationship`` and
+        ``pattern.linked``.
 
         Args:
             spdx_id: The ID of the element.

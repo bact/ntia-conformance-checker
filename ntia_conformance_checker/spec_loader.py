@@ -23,6 +23,10 @@ the schema:
                 root: true
                 types: [software_Package]
                 not_types: [dataset_DatasetPackage]
+            file_component:                      # any other name; a kind of the spec
+                types: [software_Package]
+                any_of: [{ linked: [hasDistributionArtifact] }]  # optional
+                others_advisory: have no file    # optional; stated in reports
         taxonomies:                              # output-format-agnostic names
             category: ntia-minimum-elements
             clause: ntia-clauses
@@ -80,8 +84,8 @@ from .spec import (
     SpecRule,
     SpecTaxonomies,
     Status,
-    check_kinds,
 )
+from .spec_kinds import check_kinds
 from .spec_probes import acceptance_values_problem, probe_problem
 
 # ``taxonomies`` is allowed as a key in the ``spec`` block but built manually
@@ -622,7 +626,7 @@ def _build_kinds(
     Raises:
         SpecLoadError: If ``raw`` is not a mapping of kinds to definitions of
             the right form (see :func:`_build_kind`), or
-            :func:`~.spec.check_kinds` does not accept them.
+            :func:`~.spec_kinds.check_kinds` does not accept them.
     """
     if not isinstance(raw, dict):
         raise SpecLoadError(f"{path}: spec kinds must be a mapping; got {raw!r}")
@@ -640,18 +644,18 @@ def _build_kind(name: object, raw: Any, path: Path) -> SpecKind:
 
     Args:
         name: The kind.
-        raw: The YAML value: ``root``, ``types``, and ``not_types``
-            (optional).
+        raw: The YAML value: a mapping of the fields of :class:`SpecKind`.
         path: The YAML file, for error messages.
 
     Returns:
-        SpecKind: The definition; :func:`~.spec.check_kinds` says if it is
-            valid.
+        SpecKind: The definition; :func:`~.spec_kinds.check_kinds` says if it
+            is valid.
 
     Raises:
         SpecLoadError: If ``raw`` is not a mapping of these keys; ``root`` is
-            not a boolean; or ``types`` or ``not_types`` is not a list of
-            distinct names, or ``types`` is empty.
+            not a boolean; ``types`` or ``not_types`` is not a list of
+            distinct names, or ``types`` is empty; ``any_of`` is not a list, or is
+            empty; or ``others_advisory`` is not a text.
     """
     where = f"spec kinds.{name}"
     if not isinstance(raw, dict):
@@ -673,11 +677,23 @@ def _build_kind(name: object, raw: Any, path: Path) -> SpecKind:
                 f"{path}: {where}.{key} must be a list of distinct SPDX 3 type "
                 f"names{', not empty' if key == 'types' else ''}; got {names!r}"
             )
+    any_of = raw.get("any_of", [])
+    if not isinstance(any_of, list) or ("any_of" in raw and not any_of):
+        raise SpecLoadError(
+            f"{path}: {where}.any_of must be a non-empty list; got {any_of!r}"
+        )
+    advisory = raw.get("others_advisory", "")
+    if not isinstance(advisory, str):
+        raise SpecLoadError(
+            f"{path}: {where}.others_advisory must be a text; got {advisory!r}"
+        )
     return SpecKind(
         name=str(name),
         root=root,
         types=tuple(lists["types"]),
         not_types=tuple(lists["not_types"]),
+        any_of=tuple(any_of),
+        others_advisory=advisory,
     )
 
 

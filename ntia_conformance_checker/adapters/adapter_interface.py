@@ -238,8 +238,8 @@ class SbomAdapter(ABC):
         Say which components are of a kind, in place of what the adapter says.
 
         Args:
-            kind: The kind and its SPDX 3 types. An adapter of another SBOM
-                specification has no such types, so it leaves the kind as it is.
+            kind: The kind, in SPDX 3 terms. An adapter of another SBOM
+                specification does not have them, so it leaves the kind as it is.
         """
 
     def get_components_without(
@@ -283,8 +283,9 @@ class SbomAdapter(ABC):
         Retrieve the components of a kind.
 
         Args:
-            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`; if the SBOM
-                is SPDX 2, only ``component`` or ``system``.
+            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`, or a kind of
+                :meth:`define_kind`; if the SBOM is SPDX 2, only ``component`` or
+                ``system``.
             reachable_ids: Only components with these IDs; None for any.
 
         Returns:
@@ -320,7 +321,7 @@ class SbomAdapter(ABC):
         Retrieve components of a kind that have none of some SPDX 3 properties.
 
         Args:
-            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
+            kind: As in :meth:`get_components_of_kind`.
             properties: SPDX 3 property names; ``name/value`` for a value of a
                 vocabulary, such as ``software_primaryPurpose/container``, and
                 ``name/value~form`` if the text of an external identifier or
@@ -355,7 +356,7 @@ class SbomAdapter(ABC):
         an element that the document defines can match ``pattern.target``.
 
         Args:
-            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
+            kind: As in :meth:`get_components_of_kind`.
             pattern: The relationships that count, seen from the component.
             reachable_ids: IDs of the components to check.
 
@@ -378,7 +379,7 @@ class SbomAdapter(ABC):
         Retrieve components of a kind that do not state relationships in full.
 
         Args:
-            kind: A key of :data:`~.spdx3_utils.SPDX3_KIND_CLASSES`.
+            kind: As in :meth:`get_components_of_kind`.
             pattern: The relationships from the component that count, by
                 ``relationships`` and ``relationship_has``. What is at their
                 other end is not looked at.

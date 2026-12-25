@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from spdx_python_model.bindings import v3_0_1 as spdx3
 
-from ..model import ElementPattern, Finding, RelationshipPattern
+from ..model import Finding, RelationshipPattern
 from ..spdx3_utils import (
     SPDX3_KIND_CLASSES,
     SPDX3_RELATIONSHIP_TYPES,
@@ -50,7 +50,7 @@ from ..spdx3_utils import (
 from ._registry import CheckerProtocol, probe
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Collection, Iterable, Sequence
 
 
 # Names that every element, relationship or creation information has in SPDX 3
@@ -78,6 +78,7 @@ _RELATIONSHIP_KEYS = frozenset(
     {"relationships", "direction", "relationship_has", "target"}
 )
 _ELEMENT_KEYS = frozenset({"types", "not_types", "has", "has_all", "relationship"})
+_CONDITION_KEYS = frozenset({"linked", "has", "relationship"})
 
 # How many relationships a pattern can follow from the component.
 _MAX_DEPTH = 4
@@ -98,15 +99,17 @@ def _check_kind(params: Mapping[str, object]) -> str:
         params: The params of a rule's probe.
 
     Returns:
-        str: The kind.
+        str: The kind. It can be one that the spec defines, so
+            :func:`.spec_probes.probe_problem` checks if there is such a kind.
 
     Raises:
-        ValueError: If it is not a kind of component.
+        ValueError: If it is not a text.
     """
     kind = params.get("kind")
-    if not isinstance(kind, str) or kind not in SPDX3_KIND_CLASSES:
+    if not isinstance(kind, str):
         raise ValueError(
-            f"kind must be one of {sorted(SPDX3_KIND_CLASSES)!r}; got {kind!r}"
+            f"kind must be one of {sorted(SPDX3_KIND_CLASSES)!r}, or one that the "
+            f"spec defines; got {kind!r}"
         )
     return kind
 
@@ -502,27 +505,28 @@ def _check_relationship_pattern(pattern: object, depth: int = 1) -> None:
             raise ValueError(f"target: {err}") from err
 
 
-def _element_pattern(pattern: Mapping[str, Any]) -> ElementPattern:
-    """Make an element pattern from one that :func:`_check_element_pattern` accepts."""
-    nested = pattern.get("relationship")
-    return ElementPattern(
-        types=tuple(pattern.get("types") or ()),
-        not_types=tuple(pattern.get("not_types") or ()),
-        has=tuple(pattern.get("has") or ()),
-        has_all=tuple(pattern.get("has_all") or ()),
-        relationship=_relationship_pattern(nested) if nested else None,
-    )
+def check_kind_condition(
+    condition: object, types: Sequence[str], not_types: Sequence[str]
+) -> None:
+    """
+    Check a condition of a kind that a spec defines.
 
+    Args:
+        condition: The condition; see :attr:`~.spec.SpecKind.any_of`.
+        types: The ``types`` of the kind, already checked.
+        not_types: Its ``not_types``, already checked.
 
-def _relationship_pattern(pattern: Mapping[str, Any]) -> RelationshipPattern:
-    """Make a relationship pattern from one that
-    :func:`_check_relationship_pattern` accepts."""
-    target = pattern.get("target")
-    return RelationshipPattern(
-        relationships=tuple(pattern["relationships"]),
-        direction=pattern.get("direction") or "from",
-        relationship_has=tuple(pattern.get("relationship_has") or ()),
-        target=_element_pattern(target) if target else None,
+    Raises:
+        ValueError: If it is not a mapping of known keys, or is empty; ``linked``
+            is not a list of relationship types; or the other keys are not valid
+            in the pattern of an element of the types.
+    """
+    given = dict(_check_keys(condition, _CONDITION_KEYS))
+    if "linked" in given:
+        _check_names(given, "linked", SPDX3_RELATIONSHIP_TYPES)
+        del given["linked"]
+    _check_element_pattern(
+        {**given, "types": types, "not_types": not_types or None}, depth=0
     )
 
 
@@ -536,9 +540,11 @@ def _check_property_params(params: Mapping[str, object]) -> None:
     Raises:
         ValueError: If ``kind`` is unknown, the classes of the kind do not have
             one of ``properties`` or it cannot have the value, a ``via`` is not
-            a relationship type, or ``value_forms`` is not valid.
+            a relationship type, or ``value_forms`` is not valid. For ``system``
+            and a kind that the spec defines, the classes are those of any package.
     """
-    classes = SPDX3_KIND_CLASSES[_check_kind(params)]
+    any_package = SPDX3_KIND_CLASSES["system"]
+    classes = SPDX3_KIND_CLASSES.get(_check_kind(params), any_package)
     _check_properties(params, "properties", classes)
     _check_value_forms(params)
     if params.get("via") is not None:
@@ -672,7 +678,8 @@ def require_property(
     Args:
         checker: the running checker instance.
         kind: a key of
-            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`.
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`, or
+            a kind that the spec defines.
         properties: SPDX 3 property names, e.g. ``["builtTime", "releaseTime"]``,
             ``name/value``, e.g. ``["externalRef/securityPolicy"]``, or a path,
             e.g. ``["originatedBy.externalIdentifier/email"]`` or
@@ -750,7 +757,8 @@ def require_relationship(  # pylint: disable=too-many-arguments
     Args:
         checker: the running checker instance.
         kind: a key of
-            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`.
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`, or
+            a kind that the spec defines.
         relationships: SPDX 3 relationship types, e.g. ``["dependsOn"]``.
         direction: the end that the component must be: ``"from"``, or ``"to"``,
             e.g. for a dataset that a model is ``trainedOn``.
@@ -765,7 +773,7 @@ def require_relationship(  # pylint: disable=too-many-arguments
     Yields:
         Finding: One for each component that is in none of the relationships.
     """
-    pattern = _relationship_pattern(
+    pattern = RelationshipPattern.from_mapping(
         {
             "relationships": relationships,
             "direction": direction,
@@ -797,8 +805,8 @@ def require_relationship_statement(
     Args:
         checker: the running checker instance.
         kind: a key of
-            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`; the
-            component is the ``from`` end.
+            :data:`~ntia_conformance_checker.spdx3_utils.SPDX3_KIND_CLASSES`, or
+            a kind that the spec defines; the component is the ``from`` end.
         relationships: SPDX 3 relationship types, e.g. ``["dependsOn"]``.
         relationship_has: as in :func:`require_relationship`; a relationship
             without any of these properties does not count.

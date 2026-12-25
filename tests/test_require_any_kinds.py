@@ -125,17 +125,24 @@ def test_require_any_of_several_kinds_that_do_not_apply(tmp_path: Path) -> None:
     assert entry["message"].endswith("that they are about: ai_model, dataset.")
 
 
+NOT_DATASET = SpecKind(
+    name="system",
+    root=True,
+    types=("software_Package",),
+    not_types=("dataset_DatasetPackage",),
+)
+
+
 def test_rule_that_a_model_meets_without_a_system(tmp_path: Path) -> None:
     """A rule about the system or the models is met by a model, so no report
     says that it could not be met without a system."""
-    types = {"types": ("software_Package",), "not_types": ("dataset_DatasetPackage",)}
     edits = [_dataset_root, _link("dataset", "contains", "model")]
     file = _check(
         tmp_path, "any", SYSTEM_OR_MODEL, *edits, _set("model", comment="x")
     ).file
     spec = replace(
         _spec(tmp_path, "any", SYSTEM_OR_MODEL),
-        kinds=(SpecKind(name="system", root=True, **types),),
+        kinds=(NOT_DATASET,),
     )
     checker = RuleBasedChecker(file, compliance=spec, sbom_spec="spdx3")
     assert checker.rule_results()[RULE_ID].outcome == "present"
@@ -145,12 +152,11 @@ def test_rule_that_a_model_meets_without_a_system(tmp_path: Path) -> None:
 def test_rule_about_a_system_that_is_left_out(tmp_path: Path) -> None:
     """Without a system to ask it of, and without a model, the rule is not
     checked, or missing if the spec requires a model."""
-    types = {"types": ("software_Package",), "not_types": ("dataset_DatasetPackage",)}
     edits = [_dataset_root, *APPLICATION]
     file = _check(tmp_path, "any", SYSTEM_OR_MODEL, *edits).file
     spec = replace(
         _spec(tmp_path, "any", SYSTEM_OR_MODEL),
-        kinds=(SpecKind(name="system", root=True, **types),),
+        kinds=(NOT_DATASET,),
     )
     for required, outcome in (((), "not-checked"), (("ai_model",), "missing")):
         checker = RuleBasedChecker(

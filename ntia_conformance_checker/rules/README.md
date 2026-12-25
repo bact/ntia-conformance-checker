@@ -421,6 +421,7 @@ with `kind: informational` and `level: none`.
 | `ai_model` | every `AIPackage`, except one that is an `application` and not also a `model` | the adapter |
 | `dataset` | every `DatasetPackage` | the adapter |
 | `system` | every `Package` that is a root of the SBOM (see "Roots" in [FAQ.md](../../FAQ.md)); some standards call it the primary component | the adapter, or `kinds` of the spec |
+| any other name | the packages that the spec says (see [Kinds of a spec](#kinds-of-a-spec)) | `kinds` of the spec |
 
 On SPDX 2, `require_component_attribute` can ask for `component`, every package,
 or `system`, every package that the document describes.
@@ -443,9 +444,10 @@ spec:
   subclass, is not the system.
 - `root`: `true`, as the system is a root element of the SBOM. It tells a kind
   that is a root from one that is any element of the types.
-- Only `system` can be defined, and only in a spec for SPDX 3 alone, as the
-  names are those of SPDX 3. Anything else, a `root` that is missing, `false`
-  or not a boolean included, is an error when the file is loaded.
+- `component`, `ai_model` and `dataset` cannot be defined. `kinds` is only for a
+  spec for SPDX 3 alone, as the names are those of SPDX 3.
+  Anything else, a `root` that is missing, `false` or not a boolean included, is an
+  error when the file is loaded.
 - Without `kinds`, every root package is the system.
 - If no root is the system, the rules about it are `missing`, and the finding says
   what a system is. So does one advisory in every report, unless the only such
@@ -467,8 +469,9 @@ spec:
 Only components reachable from the SBOM root are checked. If there is none of
 the kind, the rule is `not-applicable`, or `missing` if the kind is `system` (but
 see `not_types` above) or one of the `required_kinds` of the spec, or the SBOM has
-an unreachable one. An element that a component is related to, by `via` or a
-`target`, counts as evidence whether or not it is reachable itself.
+an unreachable one (but see [Kinds of a spec](#kinds-of-a-spec)). An element that a
+component is related to, by `via` or a `target`, counts as evidence whether or not it
+is reachable itself.
 
 A system can be an `ai_model` or a `dataset` as well. If rules about the system
 were evaluated, other than those with such a `require_component_attribute` probe,
@@ -476,11 +479,52 @@ every report then has an advisory that names such a root and the elements of the
 The JSON report and the SARIF run properties list the names of such models in
 `systemJudgedByModel`; the key is absent if there is none.
 
+### Kinds of a spec
+
+A spec can also define kinds of its own, for rules that it asks only of some
+components:
+
+```yaml
+spec:
+  sbom_specs: [spdx3]
+  kinds:
+    file_component:
+      types: [software_Package]
+      any_of:
+        - linked: [hasDistributionArtifact]
+        - has: [software_primaryPurpose/executable, software_primaryPurpose/archive]
+      others_advisory: no file is linked, so the filename is not checked
+```
+
+The name is in lowercase letters, digits and `_`, and is not `component`,
+`ai_model`, `dataset` or `document`. `types`, `not_types` and `root` (default
+`false`) are as for `system`, and these two are for the other kinds only:
+
+- `any_of` (optional): a list of conditions. A component of the kind meets at least
+  one of them, with all the keys that it has.
+
+  | Key | The component meets it if |
+  | --- | --- |
+  | `linked` | it is the `from` end of a relationship of one of these types, to anything but `NoneElement`, also to `NoAssertionElement` or an element that the SBOM does not define |
+  | `has` | it has at least one of these properties, as in a `target` |
+  | `relationship` | it is in a relationship of this pattern, as in a `target` |
+
+- `others_advisory` (optional): a text, not blank. If a component that is checked is
+  not of the kind, every report has an advisory with the text and the names of these
+  components: `Advisory: <text>: <names>`. It needs an evaluated rule about the kind.
+
+A probe that reads SPDX 3 properties or relationships takes the name as its `kind`;
+`require_component_attribute` does not. As for `system`, its property names are
+checked against every package class. If no reachable component is of the kind, the
+rules about it are `not-applicable`, also if an unreachable one is: the conditions tell
+some components from the others, and an SBOM need not have any. So the kind cannot be
+in `required_kinds`.
+
 ## Spec options
 
 | Key of `spec` | Effect |
 | --- | --- |
-| `kinds` | which root packages are the `system`; see [Kinds](#kinds) |
+| `kinds` | which root packages are the `system`, and kinds of component of the spec's own; see [Kinds](#kinds) |
 | `required_kinds` | kinds, such as `[ai_model, dataset]`, that an SBOM must have a component of: a rule about one is `missing` if there is none. An active rule must be about each kind alone. `component` and `system` are errors: their rules are `missing` without one anyway |
 | `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report of an SBOM that can be parsed states it as an advisory, followed by the elements of the rules that are not checked |
 

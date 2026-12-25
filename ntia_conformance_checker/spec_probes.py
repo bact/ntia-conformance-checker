@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, get_args
 from .constants import SUPPORTED_SBOM_SPECS
 from .model import NO_ASSERTION_ELEMENT_IDS
 from .probes import check_params, lookup, runs_on
+from .spdx3_utils import SPDX3_KIND_CLASSES
 from .spec import Acceptance
 
 if TYPE_CHECKING:
@@ -271,6 +272,28 @@ def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
     return ""
 
 
+def _kind_problem(spec: Spec, ref: ProbeRef) -> str:
+    """
+    Find a kind that there is not.
+
+    Args:
+        spec: The spec of the rule.
+        ref: The probe of a rule, or an override of it.
+
+    Returns:
+        str: The problem; empty if the adapter or the spec says what each kind is
+            that the probe is about.
+    """
+    known = {*SPDX3_KIND_CLASSES, *(kind.name for kind in spec.kinds)}
+    unknown = [kind for kind in ref.component_kinds if kind not in known]
+    if unknown:
+        return (
+            f"probe {ref.name!r}: kind must be one of {sorted(known)!r}; "
+            f"got {unknown[0]!r}"
+        )
+    return ""
+
+
 def probe_problem(spec: Spec, rule: SpecRule) -> str:
     """
     Find what is wrong with the probe of a rule, and with its overrides.
@@ -289,13 +312,14 @@ def probe_problem(spec: Spec, rule: SpecRule) -> str:
             about the same kind of component, with the same params and
             ``accept_with_advisory``, and no ``require_any`` or
             override that runs on it reads the ``attribute``. A probe with
-            ``accept_with_advisory`` fits :func:`_acceptance_problem`. A probe
-            that reads SPDX 3 only does not run on another specification.
+            ``accept_with_advisory`` fits :func:`_acceptance_problem`. The kinds
+            that a probe is about are defined. A probe that reads SPDX 3 only does
+            not run on another specification.
     """
     if rule.probe is None:
         return ""
     for ref in (rule.probe, *rule.probe.overrides.values()):
-        problem = _acceptance_problem(ref)
+        problem = _kind_problem(spec, ref) or _acceptance_problem(ref)
         if problem:
             return problem
     problem = _other_kind_problem(spec, rule, rule.probe)

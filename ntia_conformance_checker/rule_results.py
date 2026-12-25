@@ -10,10 +10,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .model import Finding, Outcome, RuleResult
+from .spdx3_utils import SPDX3_KIND_CLASSES
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from .adapters.adapter_interface import SbomAdapter
     from .spec import Aggregation, Spec, SpecKind, SpecRule
 
 # Outcomes of sub-rules that do not count for a roll-up, strongest first.
@@ -178,3 +180,63 @@ def no_system_note(kinds: Iterable[SpecKind]) -> str:
     if defined.not_types:
         note += f", but not of type {' or '.join(defined.not_types)}"
     return f"{note}."
+
+
+def no_component_finding(spec: Spec, adapter: SbomAdapter, kind: str) -> Finding | None:
+    """
+    Explain why no component of a kind was evaluated, if that is a defect.
+
+    Args:
+        spec: The spec.
+        adapter: The adapter of the SBOM.
+        kind: A kind of component that no reachable component has.
+
+    Returns:
+        Finding | None: What is wrong, as an SBOM states a system, and
+            a component must be reachable from the root to be checked. None
+            if every root package is one that the spec does not read as the
+            system, if the SBOM has no component of the kind and the
+            spec does not require one (:attr:`~.spec.Spec.required_kinds`), or if
+            the spec adds the kind: it tells some components from the others, and
+            an SBOM need not have any.
+    """
+    if kind not in SPDX3_KIND_CLASSES:
+        return None
+    if kind == "system" and adapter.has_only_excluded_roots(kind):
+        return None
+    if kind == "system":
+        note = no_system_note(spec.kinds)
+    elif adapter.get_components_of_kind(kind, reachable_ids=None):
+        note = f"No component of kind {kind!r} is reachable from the SBOM root."
+    elif kind in spec.required_kinds:
+        note = f"The SBOM has no component of kind {kind!r}."
+    else:
+        return None
+    return Finding(component_id="document", note=note)
+
+
+def others_advisories(
+    kinds: Iterable[SpecKind], adapter: SbomAdapter, reachable_ids: set[str]
+) -> list[str]:
+    """
+    Say which components are not of a kind, for the kinds that ask for it.
+
+    Args:
+        kinds: Kinds that the spec defines.
+        adapter: The adapter of the SBOM.
+        reachable_ids: IDs of the components that were checked.
+
+    Returns:
+        list[str]: The advisory message of each kind that has an
+            :attr:`~.spec.SpecKind.others_advisory` and that a component is not of.
+    """
+    messages = []
+    components = adapter.get_components_of_kind("component", reachable_ids)
+    for kind in kinds:
+        of_kind = set(adapter.get_components_of_kind(kind.name, reachable_ids))
+        others = [
+            name or ident for name, ident in components if (name, ident) not in of_kind
+        ]
+        if kind.others_advisory and others:
+            messages.append(f"Advisory: {kind.others_advisory}: {', '.join(others)}")
+    return messages
