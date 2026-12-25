@@ -580,6 +580,7 @@ class RuleBasedChecker(BaseChecker):
                     rule
                     for rule in self._counted_rules()
                     if rule.provision == provision
+                    and self._spec.is_checked_on(rule, self.sbom_spec)
                 )
             )
             for provision in get_args(Provision)
