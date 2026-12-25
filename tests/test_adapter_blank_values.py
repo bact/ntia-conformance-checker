@@ -17,6 +17,7 @@ from spdx_tools.spdx.model.package import Package
 from spdx_tools.spdx.parser.parse_anything import parse_file
 
 from ntia_conformance_checker.adapters import SbomAdapter, Spdx2Adapter, Spdx3Adapter
+from ntia_conformance_checker.model import RelationshipPattern
 
 PKG_ID = "https://example.com/pkg1"
 MIT = "https://spdx.org/licenses/MIT"
@@ -187,3 +188,22 @@ def test_no_assertion_in_any_property(value: object, states: bool) -> None:
     assert adapter.get_ids_with_no_assertion(["builtTime"], []) == (
         {PKG_ID} if states else set()
     )
+
+
+@pytest.mark.parametrize(("text", "missing"), [("MIT", False), ("NOASSERTION", True)])
+def test_license_inside_a_relationship(text: str, missing: bool) -> None:
+    """An element that is written inside another object is defined."""
+    license_ = spdx3.simplelicensing_LicenseExpression(spdxId=EXPR_ID)
+    license_.simplelicensing_licenseExpression = text
+    rel = spdx3.Relationship(spdxId="https://example.com/rel1", to=[license_])
+    rel.from_ = PKG_ID
+    rel.relationshipType = spdx3.RelationshipType.hasDeclaredLicense
+    object_set = spdx3.SHACLObjectSet()
+    for element in (spdx3.software_Package(spdxId=PKG_ID), rel):
+        object_set.add(element)
+    object_set.create_index()  # as after parsing, with the elements inside
+    pattern = RelationshipPattern(relationships=("hasDeclaredLicense",))
+    found = Spdx3Adapter(object_set, None).get_components_without_relationships(
+        "component", pattern, {PKG_ID}
+    )
+    assert bool(found) is missing
