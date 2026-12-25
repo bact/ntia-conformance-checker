@@ -210,6 +210,8 @@ def _energy(**props: str) -> dict[str, object]:
         ("supportLevel", ["noSupport"], True),
         ("software_copyrightText", "NONE", True),
         ("software_copyrightText", "NOASSERTION", False),
+        ("name", "NoAssertionElement", True),
+        ("name", " ", False),
         ("originatedBy", [BASE + "org"], True),
         ("originatedBy", [BASE + "nameless"], False),
         ("originatedBy", [BASE + "undefined"], False),
