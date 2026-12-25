@@ -4,6 +4,7 @@
 
 """Blueprint interface for SBOM adapters."""
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
@@ -40,6 +41,64 @@ def is_blank_string(value: object, noassertion: bool = False) -> bool:
     return not text or (noassertion and text == "NOASSERTION")
 
 
+# pkg:type/namespace/name@version?qualifiers#subpath, of which the scheme, the type
+# and the name are required (ECMA-427). Slashes after the scheme are ignored.
+_PACKAGE_URL = re.compile(
+    r"pkg:/*[a-z][a-z0-9.+-]*/(?:[^/?#\s]*/)*[^/@?#\s]+/*(?:[@?#].*)?", re.IGNORECASE
+)
+
+_HASH_PREFIX = re.compile(
+    r"^(?:sha-?\d+(?:[-_]\d{3})?|md\d|blake\d[bs]?(?:-?\d{3})?)[:-]", re.IGNORECASE
+)
+_HEXADECIMAL = re.compile(r"[0-9a-fA-F]+")
+_BASE64 = re.compile(r"(?=.*[a-z])(?=.*[A-Z0-9])[A-Za-z0-9+/_-]{22,}={0,2}")
+
+
+def is_identifier(text: object, package_url: bool = False) -> bool:
+    """
+    Check whether a text can identify or locate something.
+
+    Args:
+        text: The text.
+        package_url: Whether it must be a package URL, whose scheme is ``pkg``
+            (ECMA-427).
+
+    Returns:
+        bool: False if it is blank, ``NOASSERTION`` or ``NONE``, or must be a
+            package URL and is not one with a type and a name.
+    """
+    if not isinstance(text, str) or is_blank_string(text, noassertion=True):
+        return False
+    text = text.strip()
+    return text.upper() != "NONE" and (
+        not package_url or bool(_PACKAGE_URL.fullmatch(text))
+    )
+
+
+def is_hash_value(text: object) -> bool:
+    """
+    Check whether a text can be the value of a hash.
+
+    CISA 2026 Minimum Elements, Data Fields > Component Data > "Component Hash
+    Value" asks for a "hexadecimal encoded value", and its footnote 12 lets a
+    format have "alternative formatting and encodings". SPDX 3.0.1
+    Core/Properties/hashValue names no encoding.
+
+    Args:
+        text: The text.
+
+    Returns:
+        bool: True if it is hexadecimal, or base64 or base64url of at least 22
+            characters (128 bits), with or without the name of the algorithm
+            before it, such as ``sha256:`` or ``sha256-``. As words can be
+            base64url too, it needs a lowercase letter, and a capital or a digit.
+    """
+    if not isinstance(text, str):
+        return False
+    value = _HASH_PREFIX.sub("", text.strip())
+    return bool(_HEXADECIMAL.fullmatch(value) or _BASE64.fullmatch(value))
+
+
 # pylint: disable-next=too-many-public-methods
 class SbomAdapter(ABC):
     """Abstract base class defining the standard interface for all SBOM adapters."""
@@ -49,7 +108,7 @@ class SbomAdapter(ABC):
         """Retrieve the document's specification version."""
 
     def check_doc_version(self) -> bool:
-        """Check if the document's specification version exists."""
+        """Check if the SBOM states its specification version."""
         return bool(self.get_doc_spec_version())
 
     @abstractmethod
@@ -182,6 +241,40 @@ class SbomAdapter(ABC):
             kind: The kind and its SPDX 3 types. An adapter of another SBOM
                 specification has no such types, so it leaves the kind as it is.
         """
+
+    def get_components_without(
+        self, element_id: str, reachable_ids: set[str]
+    ) -> list[tuple[str, str]]:
+        """
+        Retrieve components missing an element that only rules read.
+
+        Args:
+            element_id: One of
+                :data:`~ntia_conformance_checker.model.RULE_ONLY_COMPONENT_ELEMENT_IDS`.
+            reachable_ids: IDs of the components to check.
+
+        Returns:
+            list[tuple[str, str]]: (component_name, spdx_id) of each component.
+
+        Raises:
+            ValueError: If the adapter does not read the element.
+        """
+        raise ValueError(f"Cannot evaluate component element {element_id!r}")
+
+    def has_document_element(self, element_id: str) -> bool:
+        """
+        Check if the document has an element that only rules read.
+
+        Args:
+            element_id: ``tool_name`` or ``tool_version``.
+
+        Returns:
+            bool: True if the document has the element.
+
+        Raises:
+            ValueError: If the adapter does not read the element.
+        """
+        raise ValueError(f"Cannot evaluate document element {element_id!r}")
 
     def get_components_of_kind(
         self, kind: str, reachable_ids: set[str] | None
@@ -333,14 +426,15 @@ class SbomAdapter(ABC):
 
     def document_declares(self, properties: Sequence[str]) -> bool:
         """
-        Check if the document or its creation information has an SPDX 3 property.
+        Check if the SBOM has an SPDX 3 property, itself or in its creation information.
 
         Args:
             properties: SPDX 3 properties, as in
                 :meth:`get_components_without_properties`.
 
         Returns:
-            bool: True if at least one of the properties has a value.
+            bool: True if the document, or every ``Bom`` that is a root of it, has
+                a value for at least one of the properties.
 
         Raises:
             ValueError: If the SBOM is not SPDX 3.

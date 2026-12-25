@@ -27,7 +27,7 @@ type or relationship type is an error when the file is loaded.
 | `require_document_attribute` | the document has the element `attribute`; for `author`, `agent_types` (optional) says which authors count (see below) |
 | `require_property` | every component of `kind` has at least one of `properties`, itself or on an element that it has a relationship in `via` (optional) to; blank and no-assertion values do not count |
 | `require_relationship` | every component of `kind` is the `from` end, or the `to` end with `direction: to`, of at least one of `relationships`, with another element that the SBOM defines or imports at the other end, or "none"; `relationship_has` and `target` (optional) say what the relationship and the other end must be |
-| `require_document_property` | the document or its creation information has at least one of `properties` |
+| `require_document_property` | the document, or every `Bom` (such as an `Sbom`) that is a root of it, has at least one of `properties`, itself or in its creation information; a root that the SBOM does not define is skipped |
 | `require_any` | every component, or the document, passes at least one of `probes`; if they are about several kinds, every component of one of the kinds |
 
 `agent_types: [Person, Organization]`, or one of the two, with the `attribute`
@@ -38,6 +38,18 @@ defines. Without it, any creator counts.
 
 The `attribute` `concluded_license` or `declared_license` is one of the two
 only. A rule that either can meet combines them in a `require_any`.
+
+These read SPDX 2 only, so a rule needs an
+[override for `spdx3`](#overrides-for-an-sbom-specification), or
+[`not_checked_on: [spdx3]`](#not-checked-on-an-sbom-specification):
+
+| `attribute` | Present on SPDX 2 if |
+| --- | --- |
+| `producer` | the package has an originator, not a `Tool`, with a name (SPDX 2.3.1 §7.6 "Package originator field") |
+| `cryptographic_hash`, `hash_algorithm` | the package has a checksum, which always has both, with a value in hexadecimal or base64 and another algorithm than ADLER32 (§7.10 "Package checksum field") |
+| `software_identifier` | the package has an external reference of type `cpe22Type`, `cpe23Type`, `swid`, `purl`, `maven-central`, `npm`, `nuget`, `bower`, `swh` or `gitoid` (§7.21 "External reference field", Annex F); `unique_identifier` is the SPDX identifier |
+| `tool_name` | a creator is a `Tool` with a name (§6.8 "Creator field") |
+| `tool_version` | the name of such a `Tool` has a hyphen followed by a version like `1.0` or `v1.0`, or, at the end, by `10` or a commit hash, as in `Tool: toolidentifier-version` |
 
 `require_property`, `require_relationship` and `require_document_property` read
 SPDX 3 only, so the spec must set `sbom_specs: [spdx3]`; on SPDX 2 its rules are
@@ -193,10 +205,11 @@ its own outcome.
 What counts as a value:
 
 - `NoneElement` and `NoneLicense` count, as they state that there is none.
-  `NoneElement` does not count where an agent is asked for, as `createdBy`,
-  `originatedBy` or `suppliedBy`: it is not an `Agent` and names no one (SPDX
-  3.0.1 Core/Individuals/NoneElement); nor where a license is.
-- An agent that the SBOM defines counts as the value of a property if it has a
+  `NoneElement` does not count where an agent or a tool is asked for, as
+  `createdBy`, `createdUsing`, `originatedBy` or `suppliedBy`: it is not an `Agent`
+  or a `Tool` and names none (SPDX 3.0.1 Core/Individuals/NoneElement); nor where a
+  license is.
+- An agent or a tool that the SBOM defines counts as the value of a property if it has a
   name that is not blank or `NOASSERTION`. As the other end of a relationship,
   any agent counts, unless `target` asks for its `name`, which then cannot be
   `NOASSERTION` either. `NOASSERTION` does not count as `software_copyrightText`.
@@ -224,6 +237,12 @@ What counts as a value:
   ExpandedLicensing/Classes/ListedLicense and ListedLicenseException), so
   neither should be used in this form, but the checker does not detect it if the
   SBOM does not define the element.
+- A `Hash` or `PackageVerificationCode` needs a value in hexadecimal or base64 and a
+  cryptographic hash algorithm: `adler32`, `crystalsDilithium`, `crystalsKyber` and `falcon` are
+  none (SPDX 3.0.1 Core/Vocabularies/HashAlgorithm).
+- `NOASSERTION` and `NONE` are no package URL, external identifier, content
+  identifier or locator, and a package URL must have `pkg:`, a type and a name
+  (ECMA-427).
 - An entry of a dictionary, such as `ai_metric` or `ai_hyperparameter`, needs a
   value, except in `dataset_sensor`: its key names the sensor, and the value,
   its calibration, is optional (SPDX 3.0.1 Dataset/Properties/sensor,
@@ -254,9 +273,10 @@ probe:
   `NoAssertionElement`, or `NOASSERTION` in SPDX 2, provides the element with or
   without it; the message names the elements that have one.
 - `no_assertion` also fits a `require_component_attribute` probe, itself or in a
-  `require_any`, of the `attribute` `supplier`, `concluded_license`,
+  `require_any`, of the `attribute` `supplier`, `producer`, `concluded_license`,
   `declared_license` or `copyright_notice`. On SPDX 2, a component states it with
-  `NOASSERTION` in the field (SPDX 2.3.1 §7.5 "Package supplier field", §7.13
+  `NOASSERTION` in the field (SPDX 2.3.1 §7.5 "Package supplier field", §7.6
+  "Package originator field", §7.13
   "Concluded license field", §7.15 "Declared license field", §7.17 "Copyright text
   field"); an absent or empty field is still missing, and `NONE` is a value.
 - Elsewhere, "no assertion" is `NoAssertionElement`, `NoAssertionLicense`, a
@@ -310,6 +330,23 @@ probe:
   about.
 - The standard must be checked on the specification of the override and on
   another one: with `sbom_specs: [spdx3]`, the probe alone does the job.
+
+### Not checked on an SBOM specification
+
+`not_checked_on`, a key of a rule, lists the SBOM specifications that have no form
+of the element that can be checked:
+
+```yaml
+- number: 5
+  slug: demo-generation-context-missing
+  not_checked_on: [spdx2]
+  probe:
+    name: require_document_attribute
+    params: { attribute: sbom_type }
+```
+
+On these the rule is `not-checked` and does not affect the verdict. A rule that is
+checked on none has `status: catalogue-only` and no probe instead.
 
 ## Provisions
 
@@ -394,7 +431,7 @@ The JSON report and the SARIF run properties list the names of such models in
 | --- | --- |
 | `kinds` | which root packages are the `system`; see [Kinds](#kinds) |
 | `required_kinds` | kinds, such as `[ai_model, dataset]`, that an SBOM must have a component of: a rule about one is `missing` if there is none. An active rule must be about each kind alone. `component` and `system` are errors: their rules are `missing` without one anyway |
-| `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report states it as an advisory, followed by the elements of the rules that are not checked |
+| `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report of an SBOM that can be parsed states it as an advisory, followed by the elements of the rules that are not checked |
 
 ## Sub-rules
 

@@ -174,7 +174,7 @@ def test_kinds(
     assert sorted(found) == sorted(failing)
 
 
-def _identifier(type_: str, identifier: str = "x") -> list[dict[str, str]]:
+def _identifier(type_: str, identifier: str = "pkg:generic/x") -> list[dict[str, str]]:
     return [
         {
             "type": "ExternalIdentifier",
@@ -475,7 +475,7 @@ def _inline_license(text: str) -> Edit:
         ("createdUsing", [*TOOL, _add("Tool", "tool")], False),
         ("createdUsing", [*TOOL, _add("Tool", "tool", name="T")], True),
         ("description", [_set("doc", description="x")], True),
-        ("description", [_set("sbom", description="x")], False),
+        ("description", [_set("sbom", description="x")], True),
         ("dataLicense", [_set("doc", dataLicense=LISTED + "CC0-1.0")], True),
         ("dataLicense", [_set("doc", dataLicense=LICENSING + "NoneLicense")], True),
         ("dataLicense", [_set("doc", dataLicense=ALIASES + "NoAssertion")], False),
@@ -508,7 +508,7 @@ def _inline_license(text: str) -> Edit:
 def test_document_property(
     tmp_path: Path, prop: str, edits: list[Edit], passes: bool
 ) -> None:
-    """The document and its creation information are read."""
+    """The document, its root SBOM and their creation information are read."""
     checker = _check(tmp_path, "document_property", f"properties: [{prop}]", *edits)
     assert _failing(checker) == ([] if passes else ["document"])
 

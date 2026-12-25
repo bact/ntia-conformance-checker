@@ -1,0 +1,139 @@
+{
+  "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
+  "@graph": [
+    {
+      "type": "CreationInfo",
+      "@id": "_:creationinfo",
+      "specVersion": "3.0.1",
+      "created": "2026-12-25T00:00:00Z",
+      "createdBy": [
+        "https://example.org/spdxdocs/cisa2026-conformant/author"
+      ],
+      "createdUsing": [
+        "https://example.org/spdxdocs/cisa2026-conformant/tool"
+      ]
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/author",
+      "creationInfo": "_:creationinfo",
+      "name": "Example Author"
+    },
+    {
+      "type": "Tool",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/tool",
+      "creationInfo": "_:creationinfo",
+      "name": "example-tool"
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/app-team",
+      "creationInfo": "_:creationinfo",
+      "name": "Example App Team"
+    },
+    {
+      "type": "Organization",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/lib-project",
+      "creationInfo": "_:creationinfo",
+      "name": "Example Lib Project"
+    },
+    {
+      "type": "SpdxDocument",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/document",
+      "creationInfo": "_:creationinfo",
+      "name": "cisa2026-conformant",
+      "comment": "SPDX-License-Identifier: CC0-1.0",
+      "profileConformance": [
+        "core",
+        "software",
+        "simpleLicensing"
+      ],
+      "rootElement": [
+        "https://example.org/spdxdocs/cisa2026-conformant/sbom"
+      ]
+    },
+    {
+      "type": "software_Sbom",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/sbom",
+      "creationInfo": "_:creationinfo",
+      "software_sbomType": [
+        "build"
+      ],
+      "rootElement": [
+        "https://example.org/spdxdocs/cisa2026-conformant/app"
+      ]
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/app",
+      "creationInfo": "_:creationinfo",
+      "name": "app",
+      "software_packageVersion": "2.0",
+      "software_packageUrl": "pkg:generic/app@2.0",
+      "originatedBy": [
+        "https://example.org/spdxdocs/cisa2026-conformant/app-team"
+      ],
+      "verifiedUsing": [
+        {
+          "type": "Hash",
+          "algorithm": "sha256",
+          "hashValue": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "type": "software_Package",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/lib",
+      "creationInfo": "_:creationinfo",
+      "name": "lib",
+      "software_packageVersion": "1.0",
+      "software_packageUrl": "pkg:generic/lib@1.0",
+      "originatedBy": [
+        "https://example.org/spdxdocs/cisa2026-conformant/lib-project"
+      ],
+      "verifiedUsing": [
+        {
+          "type": "Hash",
+          "algorithm": "sha256",
+          "hashValue": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ]
+    },
+    {
+      "type": "simplelicensing_LicenseExpression",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/mit",
+      "creationInfo": "_:creationinfo",
+      "simplelicensing_licenseExpression": "MIT"
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/app-license",
+      "creationInfo": "_:creationinfo",
+      "from": "https://example.org/spdxdocs/cisa2026-conformant/app",
+      "relationshipType": "hasDeclaredLicense",
+      "to": [
+        "https://example.org/spdxdocs/cisa2026-conformant/mit"
+      ]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/lib-license",
+      "creationInfo": "_:creationinfo",
+      "from": "https://example.org/spdxdocs/cisa2026-conformant/lib",
+      "relationshipType": "hasDeclaredLicense",
+      "to": [
+        "https://example.org/spdxdocs/cisa2026-conformant/mit"
+      ]
+    },
+    {
+      "type": "Relationship",
+      "spdxId": "https://example.org/spdxdocs/cisa2026-conformant/app-depends-on",
+      "creationInfo": "_:creationinfo",
+      "from": "https://example.org/spdxdocs/cisa2026-conformant/app",
+      "relationshipType": "dependsOn",
+      "to": [
+        "https://example.org/spdxdocs/cisa2026-conformant/lib"
+      ]
+    }
+  ]
+}

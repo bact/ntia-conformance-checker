@@ -522,6 +522,28 @@ _ALTERNATIVES: dict[str, tuple[tuple[Edit, ...], str, str]] = {
         "MDL-002",
         "present",
     ),
+    **{
+        f"model with a coordinate in {registry}": (
+            (
+                _set(
+                    "Model1",
+                    software_packageUrl=None,
+                    externalRef=[_ref(registry, "example/model@1.0")],
+                ),
+            ),
+            "MDL-002",
+            "present",
+        )
+        for registry in ("bower", "mavenCentral", "npm", "nuget")
+    },
+    **{
+        f"model with a hash of {algorithm}": (
+            (_set("Model1", verifiedUsing=[{**_HASH[0], "algorithm": algorithm}]),),
+            "MDL-007 MDL-008",
+            "missing",
+        )
+        for algorithm in ("adler32", "crystalsDilithium", "crystalsKyber", "falcon")
+    },
     "model built": (
         (_set("Model1", releaseTime=None, builtTime="2026-09-01T00:00:00Z"),),
         "MDL-004",
@@ -660,7 +682,13 @@ _ALTERNATIVES: dict[str, tuple[tuple[Edit, ...], str, str]] = {
     ),
     **{
         f"dataset with a {kind} as identifier": (
-            (_no_purl, _set("Dataset1", externalIdentifier=[_ref(f"id:{kind}")])),
+            (
+                _no_purl,
+                _set(
+                    "Dataset1",
+                    externalIdentifier=[_ref(f"id:{kind}", "pkg:generic/data@1")],
+                ),
+            ),
             "DP-004",
             "present",
         )

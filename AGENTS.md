@@ -136,6 +136,12 @@ Minimum elements (normative; the id is the `--comply` value):
   §2.2.1 SBOM meta-information, §2.2.2 component attributes, §2.3 undeclared
   data; each attribute has Minimum Expected, Recommended Practice and
   Aspirational Goal levels.
+- `cisa2026`: [CISA 2026 Minimum Elements][CISA 2026] (v2.1, July 29, 2026;
+  [PDF][CISA 2026 PDF]), `refs/2026-sbom-minimum-elements.pdf`; replaces
+  NTIA 2021, which stays a separate standard. No numbered clauses: cite "Data
+  Fields > SBOM Metadata", "Data Fields > Component Data" or "Practices and
+  Processes" plus the element, or Appendix A Table 1. SPDX mapping:
+  [SPDX 2.3.1 Annex L.2.2].
 - `bsi`: [BSI TR-03183-2 v2.1.0] Part 2: SBOM (2025-08-20;
   [landing page][BSI TR-03183]), `refs/2025-bsi-sbom-content-requirements.pdf`.
   §2 requirements language; required fields §5.2.1 (SBOM) and §5.2.2
@@ -147,12 +153,6 @@ Minimum elements (normative; the id is the `--comply` value):
   §2.7 Key Performance Indicators) and element; these add to, not replace, the
   general minimum elements.
 - Not yet implemented:
-  - [CISA 2026 Minimum Elements][CISA 2026] (v2.1, July 29, 2026;
-    [PDF][CISA 2026 PDF]), `refs/2026-sbom-minimum-elements.pdf`; replaces
-    NTIA 2021. No numbered clauses: cite "Data Fields > SBOM Metadata",
-    "Data Fields > Component Data" or "Practices and Processes" plus the
-    element, or Appendix A Table 1. SPDX mapping:
-    [SPDX 2.3.1 Annex L.2.2].
   - [CERT-In SBOM, QBOM & CBOM, AIBOM and HBOM guidelines v2.0][CERT-In]
     (09.07.2025), `refs/2025-certin-sbom-guidelines.pdf`. Minimum elements:
     §4 Table 5 (SBOM), §8.3 Tables 8–9 (QBOM, CBOM), §9.3 Table 10 (AIBOM),

@@ -24,6 +24,8 @@ class NTIAChecker(RuleBasedChecker):
         https://www.ntia.gov/report/2021/minimum-elements-software-bill-materials-sbom
     """
 
+    _HAS_ALL_JSON_KEYS = True
+
     MIN_ELEMENTS = ["name", "version", "identifier", "supplier"]
 
     _ELEMENT_ORDER = (

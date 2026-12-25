@@ -35,6 +35,8 @@ class SbomChecker(BaseChecker):
       - FSCT3Checker is a checker for FSCT 3rd Edition Baseline Attributes
       - "fsct3-min" is a deprecated alias of "fsct3"
     - **"bsi"**, returns an instance of BSIChecker
+    - **"cisa2026"**, returns an instance of RuleBasedChecker for the 2026 CISA
+      SBOM Minimum Elements
     - **"g7ai"**, returns an instance of RuleBasedChecker for the
       G7 SBOM for AI Minimum Elements (partial; SPDX 3 only)
 
@@ -98,7 +100,7 @@ class SbomChecker(BaseChecker):
             resolve_maturity(compliance, maturity)
             return BSIChecker(file, validate, sbom_spec=sbom_spec)
 
-        if standard == "g7ai":
+        if standard in ("cisa2026", "g7ai"):
             return RuleBasedChecker(
                 file,
                 validate,

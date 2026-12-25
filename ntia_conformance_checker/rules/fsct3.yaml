@@ -52,6 +52,9 @@ maturity_levels:
 
 rules:
   # ---- SBOM Meta-Information (§2.2.1) ----------------------------------
+  # On SPDX 3, the document states the author and the time of the SBOMs that it
+  # holds, or every `Bom` that is a root of it states its own (SPDX 3.0.1
+  # Core/Classes/Bom, Core/Classes/CreationInfo).
 
   # On SPDX 3 the author must say something: `createdBy` is an agent that the
   # SBOM defines, with a name that is not `NOASSERTION`, or one that it

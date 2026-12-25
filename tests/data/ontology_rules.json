@@ -1,5 +1,5 @@
 {
- "_source": "Rule ids, slugs, levels, parents and aggregations of the BOM vocabulary 0.3.0-dev (https://w3id.org/bom/), from the rule catalogues at https://bact.github.io/bom/rules/ (CC0-1.0): ntia2021.rules.json and fsct2024.rules.json, fetched 2026-12-24, and g7ai2026.rules.json (format bom-rule-catalogue/3.0), read 2026-12-25. To regenerate, copy id, slug, level and parent of each entry of 'rules' in those files, and its aggregation as in the rule files: AnyOf is any-of, AllOf is all-of, SelfOnly is self-only. No entry of ntia and fsct3 has sub-rules, so their aggregation is null.",
+ "_source": "Rule ids, slugs, levels, parents and aggregations of the BOM vocabulary 0.3.0-dev (https://w3id.org/bom/), from the rule catalogues at https://bact.github.io/bom/rules/ (CC0-1.0): ntia2021.rules.json and fsct2024.rules.json, fetched 2026-12-24, and g7ai2026.rules.json (format bom-rule-catalogue/3.0), read 2026-12-25. To regenerate, copy id, slug, level and parent of each entry of 'rules' in those files, and its aggregation as in the rule files: AnyOf is any-of, AllOf is all-of, SelfOnly is self-only. No entry of ntia and fsct3 has sub-rules, so their aggregation is null. The rules of cisa2026, without its practices (PP), are those of BOM vocabulary 0.9.0-rc1, from docs/rules/cisa2026.rules.json at commit 1f6da02 of https://github.com/bact/bom. None has sub-rules.",
  "ntia": [
   {"id": "BOM-NTIA2021-DF-001", "slug": "ntia-component-supplier-missing", "level": "error", "parent": null, "aggregation": null},
   {"id": "BOM-NTIA2021-DF-002", "slug": "ntia-component-name-missing", "level": "error", "parent": null, "aggregation": null},
@@ -22,6 +22,25 @@
   {"id": "BOM-FSCT2024-META-002", "slug": "fsct3-sbom-timestamp-missing", "level": "error", "parent": null, "aggregation": null},
   {"id": "BOM-FSCT2024-META-003", "slug": "fsct3-sbom-type-missing", "level": "warning", "parent": null, "aggregation": null},
   {"id": "BOM-FSCT2024-META-004", "slug": "fsct3-sbom-primary-component-missing", "level": "error", "parent": null, "aggregation": null}
+ ],
+ "cisa2026": [
+  {"id": "BOM-CISA2026-COMP-001", "slug": "cisa2026-component-producer-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-002", "slug": "cisa2026-component-dependency-relationship-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-003", "slug": "cisa2026-component-hash-value-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-004", "slug": "cisa2026-component-hash-algorithm-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-005", "slug": "cisa2026-component-identifier-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-006", "slug": "cisa2026-component-license-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-007", "slug": "cisa2026-component-name-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-COMP-008", "slug": "cisa2026-component-version-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-001", "slug": "cisa2026-sbom-author-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-002", "slug": "cisa2026-sbom-author-signature-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-003", "slug": "cisa2026-sbom-data-format-name-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-004", "slug": "cisa2026-sbom-data-format-version-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-005", "slug": "cisa2026-sbom-generation-context-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-006", "slug": "cisa2026-sbom-timestamp-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-007", "slug": "cisa2026-sbom-tool-name-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-008", "slug": "cisa2026-sbom-tool-version-missing", "level": "error", "parent": null, "aggregation": null},
+  {"id": "BOM-CISA2026-META-009", "slug": "cisa2026-sbom-version-missing", "level": "error", "parent": null, "aggregation": null}
  ],
  "g7ai": [
   {"id": "BOM-G7AI2026-MD-001", "slug": "g7ai-sbom-author-missing", "level": "error", "parent": null, "aggregation": null},

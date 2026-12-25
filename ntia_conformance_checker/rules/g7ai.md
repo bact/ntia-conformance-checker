@@ -168,7 +168,7 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
 | `SLP-008.3` | System input preprocessing | recommendation | no: gap | no property for input preprocessing |
 | `SLP-009` | Intended application area | requirement | yes | `ai_domain`, which only an `ai_AIPackage` has |
 | `MDL-001` | Model name | requirement | yes | `name` |
-| `MDL-002` | Model identifier | requirement | yes | `software_packageUrl`, `software_contentIdentifier`, or an `externalIdentifier` of a type other than `cve`, `email`, `securityOther` and `urlScheme` |
+| `MDL-002` | Model identifier | requirement | yes | `software_packageUrl`, `software_contentIdentifier`, an `externalIdentifier` of a type other than `cve`, `email`, `securityOther` and `urlScheme`, or an `externalRef` of type `bower`, `mavenCentral`, `npm` or `nuget` |
 | `MDL-003` | Model version | requirement | yes | `software_packageVersion` |
 | `MDL-004` | Model timestamp | requirement | yes | `builtTime` or `releaseTime` |
 | `MDL-005` | Model producer | requirement | yes | an agent with a `name`, or an imported one, in `originatedBy` |

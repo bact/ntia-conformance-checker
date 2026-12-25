@@ -209,9 +209,8 @@ VALID_SPDX3_COMPOSITION_RELATIONSHIPS = {
 }
 
 SUPPORTED_COMPLIANCE_STANDARDS_DESC = {
-    # "cisasbom2025": "2025 CISA SBOM Minimum Elements",
-    # https://www.cisa.gov/resources-tools/resources/2025-minimum-elements-software-bill-materials-sbom
     "bsi": "BSI TR-03183-2 v2.1.0 Cyber Resilience Requirements for Manufacturers and Products",
+    "cisa2026": "2026 CISA SBOM Minimum Elements",
     "fsct3": "2024 CISA Framing Software Component Transparency (minimum expectation)",
     "g7ai": "2026 G7 SBOM for AI Minimum Elements (partial; SPDX 3 only)",
     "ntia": "2021 NTIA SBOM Minimum Elements",

@@ -290,7 +290,10 @@ def test_other_standards_read_the_shared_results_as_they_are(tmp_path: Path) -> 
         report = checker.output_json()
         assert checker.check_author()
         assert report["authorNameProvided"] is counts
-        assert report["componentSuppliers"]["allProvided"] is counts
+        if standard == "g7ai":  # No rule of it reads the shared supplier list
+            assert "componentSuppliers" not in report
+        else:
+            assert report["componentSuppliers"]["allProvided"] is counts
 
 
 def test_supplier_named_no_assertion_of_each_component(tmp_path: Path) -> None:

@@ -704,7 +704,8 @@ def test_shipped_rules_have_filename_and_prose(spec_id: str) -> None:
     assert (_RULES_DIR / f"{spec_id}.yaml").is_file()  # filename == spec id
     for rule in spec.rules:
         assert rule.competency_question and rule.warning, rule.slug
-        assert rule.element_id or spec_id == "g7ai", rule.slug
+        checked_by_id = rule.element_id or rule.status == "catalogue-only"
+        assert checked_by_id or spec_id == "g7ai", rule.slug
 
 
 # Rule ids, their elements and status are public contract: changing one is
@@ -717,6 +718,12 @@ _CATALOGUE = {
     " COMP-001 name, COMP-002 version, COMP-003 supplier, COMP-004 unique_identifier,"
     " COMP-005 cryptographic_hash!, COMP-006 dependency_relationship,"
     " COMP-007 concluded_license, COMP-008 copyright_notice",
+    "cisa2026": "META-001 author, META-002!, META-003 spec_version,"
+    " META-004 spec_version, META-005 sbom_type, META-006 timestamp,"
+    " META-007 tool_name, META-008 tool_version, META-009!, COMP-001 producer,"
+    " COMP-002 dependency_relationship, COMP-003 cryptographic_hash,"
+    " COMP-004 hash_algorithm, COMP-005 software_identifier,"
+    " COMP-006 concluded_license, COMP-007 name, COMP-008 version",
     "g7ai": "MD-001, MD-002!, MD-003!, MD-004 spec_version, MD-005!, MD-006, MD-007!,"
     " MD-008 sbom_type, MD-009 timestamp, MD-010, SLP-001, SLP-002, SLP-003, SLP-004,"
     " SLP-005, SLP-006!, SLP-007!, SLP-008!, SLP-008.1!, SLP-008.2!, SLP-008.3!,"

@@ -466,7 +466,8 @@ rules:
   # Rows: software_packageUrl, software_contentIdentifier, or an external identifier
   # of type cpe22, cpe23, swid, swhid, gitoid, packageUrl or other.
   # `externalIdentifier` alone is every type but cve, email, securityOther and
-  # urlScheme, which is context only.
+  # urlScheme, which is context only. Or a coordinate in a package repository, an
+  # external reference (SPDX 3.0.1 Core/Vocabularies/ExternalRefType).
   - number: 2
     slug: g7ai-model-identifier-missing
     spec_category: models
@@ -484,6 +485,10 @@ rules:
           - software_packageUrl
           - software_contentIdentifier
           - externalIdentifier
+          - externalRef/bower
+          - externalRef/mavenCentral
+          - externalRef/npm
+          - externalRef/nuget
 
   # Any text counts, also NOASSERTION, as for SLP-004.
   - number: 3
