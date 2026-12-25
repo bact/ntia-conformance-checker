@@ -1,0 +1,470 @@
+# SPDX-FileContributor: Arthit Suriyawongkul
+# SPDX-FileCopyrightText: 2026-present SPDX contributors
+# SPDX-FileType: SOURCE
+# SPDX-License-Identifier: Apache-2.0
+#
+# Rules derived from
+# 2026 Minimum Elements for a Software Bill of Materials (SBOM), version 2.1,
+# Cybersecurity and Infrastructure Security Agency and others, July 29, 2026.
+# Source: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+#
+# The source has no numbered clauses, so `spec_clause_name` is the heading path.
+# Rule ids, slugs and provisions follow the BOM vocabulary 0.9.0-rc1,
+# https://w3id.org/bom/req/cisa2026/.
+#
+# Provision. The source uses plain "should": "The minimum elements specify the
+# baseline an SBOM should meet" (Why Minimum Elements: Driving Security at Scale),
+# and "do not create new requirements" (Scope). Every data field is a
+# `requirement` here, in the sense that an SBOM without it does not have the
+# minimum elements. What the text of an element adds with "should" or "may", such
+# as full names, an approved algorithm or a version that is not deprecated, is not
+# checked.
+#
+# Unknown information. "If information required for any of the data fields is not
+# provided, the SBOM author should explicitly state whether the information is
+# unknown to the SBOM author or whether the SBOM author is withholding the
+# information" (Practices and Processes > Explicitly Identifying Unknown
+# Information). So "no assertion" passes, with an advisory, where SPDX has a form
+# for it: a license and a dependency, and on SPDX 2 a producer. SPDX has none for
+# the other fields. An unknown version, hash or, on SPDX 3, producer is then
+# reported as missing: a gap between CISA 2026 and SPDX, not a result that CISA
+# 2026 asks for. A text such as "unknown" in a name or a version is not
+# interpreted, and an absent field is missing, not unknown.
+#
+# A quote below without a reference is from the element of the rule.
+# "SPDX 2.3.1 Annex L.2.2" is the informative "Mapping 2026 CISA Minimum
+# Elements to SPDX fields".
+
+spec:
+  id: cisa2026
+  rule_prefix: BOM-CISA2026
+  title: 2026 CISA SBOM Minimum Elements
+  uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+  taxonomies:
+    category: cisa2026-minimum-elements
+
+# The elements of "Practices and Processes" (Accommodation of Updates to SBOM Data,
+# Coverage, Distribution and Delivery, Explicitly Identifying Unknown Information,
+# Frequency, Machine-Processable Data) have no rule: they are about how an
+# organization works with SBOMs, which an SBOM does not show.
+categories:
+  - id: sbom-metadata
+    code: META
+    title: SBOM Metadata
+    description: Information about the SBOM document itself.
+  - id: component-data
+    code: COMP
+    title: Component Data
+    description: Information about the target component and all enumerated subcomponents.
+
+rules:
+  # ---- SBOM Metadata ---------------------------------------------------
+
+  # "This element captures the entity operating the tool to generate the SBOM, not
+  # the tool itself." So neither a tool (`createdUsing`) nor a `SoftwareAgent` is an
+  # author (SPDX 3.0.1 Core/Properties/createdBy, Core/Classes/SoftwareAgent). The
+  # name of an imported agent is not in the SBOM, so it counts with an advisory.
+  # On SPDX 2 it is a creator that is a `Person` or an `Organization` (SPDX 2.3.1 §6.8
+  # "Creator field").
+  - number: 1
+    slug: cisa2026-sbom-author-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Author
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: author
+    element_description: SBOM author
+    competency_question: SBOM author name provided?
+    warning: An SBOM should have an author name.
+    probe:
+      name: require_document_attribute
+      params: { attribute: author, agent_types: [Person, Organization] }
+      spdx3:
+        name: require_document_property
+        accept_with_advisory: [imported]
+        params: { properties: ["createdBy@!SoftwareAgent"] }
+    json_key: authorNameProvided
+
+  # Not checked. SPDX 3.0.1 has no property for a signature: `verifiedUsing` takes an
+  # `IntegrityMethod`, such as a `Hash` (Core/Classes/IntegrityMethod). SPDX 2.3.1
+  # Annex L.2.2 says "There is no field in SPDX 2.3.1 to represent the SBOM Author
+  # signature inside the SBOM". A signature is over the document, in an envelope or
+  # detached, and the checker reads only the document.
+  - number: 2
+    slug: cisa2026-sbom-author-signature-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Author Signature
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_description: SBOM author signature
+    competency_question: SBOM author signature provided?
+    warning: An SBOM should have a signature of its author.
+    status: catalogue-only
+
+  # On SPDX 2 the version field has the name too, as in "SPDX-2.3" (SPDX 2.3.1 §6.1
+  # "SPDX version field", Annex L.2.2).
+  # Not checked on SPDX 3: `specVersion` is only the version, as in "3.0.1", and no
+  # other property has the name (SPDX 3.0.1 Core/Properties/specVersion). The
+  # JSON-LD context implies it, but is not a part of the model.
+  - number: 3
+    slug: cisa2026-sbom-data-format-name-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Data Format Name
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: spec_version
+    element_description: SBOM data format name
+    competency_question: SBOM data format name provided?
+    warning: An SBOM should name its data format.
+    not_checked_on: [spdx3]
+    probe:
+      name: require_document_attribute
+      params: { attribute: spec_version }
+
+  # SPDX 2.3.1 §6.1 "SPDX version field"; SPDX 3.0.1 Core/Properties/specVersion.
+  - number: 4
+    slug: cisa2026-sbom-data-format-version-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Data Format Version
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: spec_version
+    element_description: SBOM data format version
+    competency_question: SBOM data format version provided?
+    warning: An SBOM should state the version of its data format.
+    probe:
+      name: require_document_attribute
+      params: { attribute: spec_version }
+
+  # Every `Sbom` that is a root of the document needs a `software_sbomType` (SPDX
+  # 3.0.1 Software/Properties/sbomType, Software/Vocabularies/SbomType).
+  # Not checked on SPDX 2: SPDX 2.3.1 Annex L.2.2 suggests a word such as "Build" in
+  # the creator comment, but that is "Free form text" (§6.10 "Creator comment
+  # field"), and CISA 2026 also accepts others, such as "before build". Neither a
+  # comment nor a word in it shows that the context is stated.
+  - number: 5
+    slug: cisa2026-sbom-generation-context-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Generation Context
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: sbom_type
+    element_description: SBOM generation context
+    competency_question: SBOM generation context provided?
+    warning: An SBOM should state its generation context.
+    not_checked_on: [spdx2]
+    probe:
+      name: require_document_attribute
+      params: { attribute: sbom_type }
+    json_key: sbomTypeProvided
+
+  # SPDX 2.3.1 §6.9 "Created field"; SPDX 3.0.1 Core/Properties/created. Whether it
+  # is the time of "the most recent update" cannot be told from the SBOM.
+  - number: 6
+    slug: cisa2026-sbom-timestamp-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Timestamp
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: timestamp
+    element_description: SBOM timestamp
+    competency_question: SBOM timestamp provided?
+    warning: An SBOM should have a timestamp.
+    probe:
+      name: require_document_attribute
+      params: { attribute: timestamp }
+    json_key: timestampProvided
+
+  # On SPDX 2, a creator that is a `Tool` (SPDX 2.3.1 §6.8 "Creator field"). On SPDX
+  # 3, a `Tool` with a name in `createdUsing`, or an imported one, with an advisory
+  # (SPDX 3.0.1 Core/Properties/createdUsing, Core/Classes/Tool).
+  - number: 7
+    slug: cisa2026-sbom-tool-name-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Tool Name
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: tool_name
+    element_description: SBOM tool name
+    competency_question: SBOM tool name provided?
+    warning: An SBOM should name the tool that generated it.
+    probe:
+      name: require_document_attribute
+      params: { attribute: tool_name }
+      spdx3:
+        name: require_document_property
+        accept_with_advisory: [imported]
+        params: { properties: [createdUsing] }
+
+  # On SPDX 2 the name and the version are in one field, "Tool: toolidentifier-version"
+  # (SPDX 2.3.1 §6.8 "Creator field", Annex L.2.2). As a name can have a hyphen too,
+  # the version is what follows one and is like "1.0" or "v1.0", or is, at the end,
+  # "10" or a commit hash; that is the reading of this checker. "example 1.0" and "example@1.0" are not in
+  # this form.
+  # Not checked on SPDX 3: a `Tool` has no property for its version (SPDX 3.0.1
+  # Core/Classes/Tool), and a version inside its name does not count. The form in the
+  # BOM vocabulary is the `software_packageVersion` of a `Package` that the `Tool` in
+  # `createdUsing` is `packagedBy`, and no probe follows a relationship from a property
+  # of the document.
+  - number: 8
+    slug: cisa2026-sbom-tool-version-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Tool Version
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: tool_version
+    element_description: SBOM tool version
+    competency_question: SBOM tool version provided?
+    warning: An SBOM should state the version of the tool that generated it.
+    not_checked_on: [spdx3]
+    probe:
+      name: require_document_attribute
+      params: { attribute: tool_version }
+
+  # Not checked. Neither SPDX 2.3.1 nor SPDX 3.0.1 has a property for the version of an
+  # SBOM. SPDX 2.3.1 Annex L.2.2 calls the document namespace "the best approximation",
+  # but every document must have one (§6.5 "SPDX Document namespace field"), also one
+  # whose author designates no version, so its presence shows nothing. The same is true
+  # of the `spdxId` of an `Sbom` in SPDX 3.
+  - number: 9
+    slug: cisa2026-sbom-version-missing
+    spec_category: sbom-metadata
+    spec_clause_name: Data Fields > SBOM Metadata > SBOM Version
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_description: SBOM version
+    competency_question: SBOM version provided?
+    warning: An SBOM should have a version.
+    status: catalogue-only
+
+  # ---- Component Data --------------------------------------------------
+
+  # "[T]he entity that created or developed the target component", not its supplier:
+  # "Supplier Name has proven ambiguous in practice, particularly around distributors
+  # of software". So it is `originatedBy` on SPDX 3 (SPDX 3.0.1
+  # Core/Properties/originatedBy) and the package originator on SPDX 2 (SPDX 2.3.1
+  # §7.6 "Package originator field", Annex L.2.2). `suppliedBy` or a package supplier
+  # does not stand in for it. §7.6 describes the originator for a package that
+  # "originated from a different person or organization than identified as Package
+  # Supplier", so an author may leave it out if both are the same. It is missing then
+  # all the same: an absent originator does not say that they are, and Annex L.2.2
+  # has the originator only. An originator is a `Person` or an `Organization`, not a
+  # `Tool` (§7.6).
+  # "If there is no clear indication of component producer, the SBOM author should
+  # explicitly indicate that the component is of unknown provenance". On SPDX 2 that
+  # is `NOASSERTION` (§7.6), which passes with an advisory. SPDX 3.0.1 has no form for
+  # it: `originatedBy` takes an `Agent`, and `NoAssertionElement` is none
+  # (Core/Individuals/NoAssertionElement). So on SPDX 3 the producer is missing: a gap
+  # between CISA 2026 and SPDX 3, which may close if SPDX gets a way to state it.
+  - number: 1
+    slug: cisa2026-component-producer-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Producer
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: producer
+    element_description: component producer
+    competency_question: All component producers provided?
+    warning: An SBOM component should have a producer name.
+    probe:
+      name: require_component_attribute
+      accept_with_advisory: [no_assertion]
+      params: { attribute: producer }
+      spdx3:
+        name: require_property
+        accept_with_advisory: [imported]
+        params: { kind: component, properties: [originatedBy] }
+
+  # "[R]eflects that a component includes another component", so a `CONTAINS`
+  # relationship counts as a `DEPENDS_ON` one does, which is the only one in SPDX 2.3.1
+  # Annex L.2.2 (see Q6 in FAQ.md). The check covers a part of the element: the SBOM
+  # declares at least one dependency relationship. It does not check those of each
+  # component. A dependency on "no assertion" (`NoAssertionElement` in SPDX 3,
+  # `NOASSERTION` in SPDX 2) meets the rule, with an advisory; "none" is a full
+  # statement.
+  - number: 2
+    slug: cisa2026-component-dependency-relationship-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Dependency Relationship
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: dependency_relationship
+    element_description: dependency relationships
+    competency_question: Dependency relationships provided?
+    warning: An SBOM should declare dependency relationships.
+    probe:
+      name: require_document_attribute
+      accept_with_advisory: [no_assertion]
+      params: { attribute: dependency_relationship }
+    json_key: dependencyRelationshipsProvided
+
+  # A hash of "an executable component artifact": on SPDX 2 a package checksum (SPDX
+  # 2.3.1 §7.10 "Package checksum field", Annex L.2.2); on SPDX 3 a `Hash` in
+  # `verifiedUsing` of the package, or of an element that it `hasDistributionArtifact`
+  # (SPDX 3.0.1 Core/Classes/Hash, Core/Vocabularies/RelationshipType). A package
+  # verification code is not one, as it is computed from the hashes of files. Whether
+  # the artifact is executable is not checked.
+  # The value must look like a hash: "hexadecimal encoded", or in base64, as "If the
+  # format allows alternative formatting and encodings, those options should be
+  # provided in a way that is machine-processable" (footnote 12), and SPDX 3 names no
+  # encoding (Core/Properties/hashValue). The algorithm must be "a cryptographic hash
+  # algorithm", which ADLER32 is not, nor are crystalsDilithium, crystalsKyber and
+  # falcon of SPDX 3. MD5 and SHA-1 count: that the algorithm "should be approved by a
+  # relevant authority" is not checked.
+  # "If the SBOM author does not have access to the executable component artifact, then
+  # the SBOM author should indicate the value is unknown." Neither SPDX 2.3.1 nor SPDX
+  # 3.0.1 has a form for that, so the hash is missing: a gap between CISA 2026 and
+  # SPDX.
+  - number: 3
+    slug: cisa2026-component-hash-value-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Hash Value
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: cryptographic_hash
+    element_description: component hash value
+    competency_question: All component hash values provided?
+    warning: An SBOM component should have a hash value.
+    probe:
+      name: require_component_attribute
+      params: { attribute: cryptographic_hash }
+      spdx3:
+        name: require_property
+        params:
+          kind: component
+          properties: ["verifiedUsing@Hash.hashValue"]
+          via: [hasDistributionArtifact]
+
+  # The algorithm of the hash above. Both versions of SPDX require one for each hash
+  # (SPDX 2.3.1 §7.10 "Package checksum field"; SPDX 3.0.1 Core/Properties/algorithm).
+  # SPDX has its own names for the algorithms, not those of IANA. `other` counts,
+  # though it does not say which algorithm it is, as SPDX 3 has no better entry for one
+  # that is not on its list (Core/Vocabularies/HashAlgorithm).
+  - number: 4
+    slug: cisa2026-component-hash-algorithm-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Hash Algorithm
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: hash_algorithm
+    element_description: component hash algorithm
+    competency_question: All component hash algorithms provided?
+    warning: An SBOM component should state the algorithm of its hash.
+    probe:
+      name: require_component_attribute
+      params: { attribute: hash_algorithm }
+      spdx3:
+        name: require_property
+        params:
+          kind: component
+          properties: ["verifiedUsing@Hash.algorithm"]
+          via: [hasDistributionArtifact]
+
+  # "[A]t least one software identifier", to "identify a component or serve as a
+  # look-up key for relevant databases". Neither the SPDX identifier, which only
+  # identifies an element of the SBOM, nor a download location is one.
+  # On SPDX 3: a package URL, a content identifier, or an external identifier, but for
+  # the types that do not identify a component (`cve`, `email`, `securityOther`,
+  # `urlScheme`; SPDX 3.0.1 Core/Vocabularies/ExternalIdentifierType). A coordinate in
+  # a package repository is a look-up key too, and SPDX 3 has it as an external
+  # reference (Core/Vocabularies/ExternalRefType).
+  # On SPDX 2: an external reference of type cpe22Type, cpe23Type, swid, purl,
+  # maven-central, npm, nuget, bower, swh or gitoid, whatever its category, as SPDX
+  # 2.3.1 Annex L.2.2 has SWID and gitoid under OTHER (§7.21 "External reference
+  # field", Annex F).
+  # The element "may also include universally unique identifiers (UUID),
+  # organization-specific identifiers", so an external identifier of type `other`
+  # counts on SPDX 3, where the property says that it is an identifier; another type
+  # of the category OTHER on SPDX 2 does not, as an external reference does not say so.
+  # A package URL must have the scheme "pkg:", a type and a name (ECMA-427), and
+  # "NOASSERTION" or "NONE" is no identifier. Another text, such as "unknown" as a
+  # CPE, is not interpreted.
+  - number: 5
+    slug: cisa2026-component-identifier-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Identifiers
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: software_identifier
+    element_description: component identifier
+    competency_question: All component identifiers provided?
+    warning: An SBOM component should have a software identifier.
+    probe:
+      name: require_component_attribute
+      params: { attribute: software_identifier }
+      spdx3:
+        name: require_property
+        params:
+          kind: component
+          properties:
+            - software_packageUrl
+            - software_contentIdentifier
+            - externalIdentifier
+            - externalRef/bower
+            - externalRef/mavenCentral
+            - externalRef/npm
+            - externalRef/nuget
+
+  # A declared or a concluded license (SPDX 2.3.1 §7.13 "Concluded license field",
+  # §7.15 "Declared license field", Annex L.2.2; SPDX 3.0.1
+  # Core/Vocabularies/RelationshipType). "If no identifier is available, the contents
+  # should indicate through other means where the full license details are available,
+  # such as via a URL", so on SPDX 3 an external reference of type `license` counts too
+  # (Core/Vocabularies/ExternalRefType).
+  # "If the SBOM author is not aware of the license information, then the SBOM author
+  # should indicate that license information is unknown." So "no assertion" passes,
+  # with an advisory. SPDX 2.3.1 Annex L.2.2, which is informative, differs: "At least
+  # one of these fields must be different from NOASSERTION".
+  - number: 6
+    slug: cisa2026-component-license-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component License
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: concluded_license
+    element_description: component license
+    competency_question: All component licenses provided?
+    warning: An SBOM component should have a license.
+    probe:
+      name: require_component_attribute
+      params: { attribute: concluded_license }
+      spdx2:
+        name: require_any
+        accept_with_advisory: [no_assertion]
+        params:
+          probes:
+            - name: require_component_attribute
+              params: { attribute: declared_license }
+            - name: require_component_attribute
+              params: { attribute: concluded_license }
+      spdx3:
+        name: require_any
+        accept_with_advisory: [no_assertion]
+        params:
+          probes:
+            - name: require_relationship
+              params:
+                kind: component
+                relationships: [hasDeclaredLicense, hasConcludedLicense]
+            - name: require_property
+              params: { kind: component, properties: [externalRef/license] }
+    json_key: componentConcludedLicenses
+
+  # SPDX 2.3.1 §7.1 "Package name field"; SPDX 3.0.1 Core/Properties/name.
+  - number: 7
+    slug: cisa2026-component-name-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Name
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: name
+    element_description: component name
+    competency_question: All component names provided?
+    warning: An SBOM component should have a name.
+    probe:
+      name: require_component_attribute
+      params: { attribute: name }
+    json_key: componentNames
+
+  # "If the component producer does not provide a version, then the SBOM author should
+  # indicate that the information is unknown." Neither the package version of SPDX 2
+  # nor `packageVersion` of SPDX 3 has a form for that (SPDX 2.3.1 §7.3 "Package
+  # version field"; SPDX 3.0.1 Software/Properties/packageVersion), so the version
+  # is missing: a gap between CISA 2026 and SPDX.
+  - number: 8
+    slug: cisa2026-component-version-missing
+    spec_category: component-data
+    spec_clause_name: Data Fields > Component Data > Component Version
+    spec_clause_uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+    element_id: version
+    element_description: component version
+    competency_question: All component versions provided?
+    warning: An SBOM component should have a version.
+    probe:
+      name: require_component_attribute
+      params: { attribute: version }
+    json_key: componentVersions

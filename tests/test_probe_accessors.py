@@ -111,7 +111,7 @@ def test_accessors_follow_subclass_results() -> None:
 def test_components_without_unevaluated(element_id: str) -> None:
     """An element id that is not an evaluated component element is an error."""
     with pytest.raises(ValueError, match="Cannot evaluate component element"):
-        _checker(SPDX2).components_without(element_id)
+        _checker(next(iter(CASES))).components_without(element_id)
 
 
 @pytest.mark.parametrize(
@@ -121,10 +121,10 @@ def test_components_without_unevaluated(element_id: str) -> None:
 def test_document_has_unevaluated(element_id: str) -> None:
     """An element id that is not an evaluated document element is an error."""
     with pytest.raises(ValueError, match="Cannot evaluate document element"):
-        _checker(SPDX2).document_has(element_id)
+        _checker(next(iter(CASES))).document_has(element_id)
 
 
-@pytest.mark.parametrize("spec_id", registry.spec_ids())
+@pytest.mark.parametrize("spec_id", CHECKERS)
 @pytest.mark.parametrize("path", CASES)
 def test_active_rule_probes_run(spec_id: str, path: str) -> None:
     """Every active rule of a spec can be evaluated, and its probe reports

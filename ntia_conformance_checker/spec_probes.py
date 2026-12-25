@@ -116,6 +116,8 @@ def _override_problem(
         problem = f"{what} cannot have overrides"
     elif rule.status != "active":
         problem = f"the rule is not active, so {what} never runs"
+    elif sbom_spec in rule.not_checked_on:
+        problem = f"the rule is not checked on {sbom_spec!r}, so {what} never runs"
     elif not spec.covers_sbom_spec(sbom_spec) or not others:
         problem = (
             f"{what} needs a spec that is checked on {sbom_spec!r} and on another "
@@ -247,11 +249,16 @@ def _sbom_spec_problem(spec: Spec, rule: SpecRule) -> str:
         rule: A rule of the spec.
 
     Returns:
-        str: The problem; empty if there is none, or the rule is not active.
+        str: The problem, also that ``not_checked_on`` lists every specification
+            of the spec; empty if there is none, or the rule is not active.
     """
     if rule.status != "active":
         return ""
-    for sbom_spec in filter(spec.covers_sbom_spec, sorted(SUPPORTED_SBOM_SPECS)):
+    covered = set(filter(spec.covers_sbom_spec, SUPPORTED_SBOM_SPECS))
+    checked = covered - set(rule.not_checked_on)
+    if not checked:
+        return "not_checked_on leaves nothing to check; set status to catalogue-only"
+    for sbom_spec in sorted(checked):
         probe = rule.probe_for(sbom_spec)
         for ref in probe.alternatives if probe else ():
             if not runs_on(ref.name, sbom_spec):

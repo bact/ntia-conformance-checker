@@ -35,7 +35,7 @@ from ntia_conformance_checker.spdx3_utils import (
     split_spdx3_path_segment,
 )
 
-from .adapter_interface import SbomAdapter
+from .adapter_interface import SbomAdapter, is_identifier
 from .spdx3_values import (
     _as_list,
     _get_value,
@@ -81,7 +81,13 @@ _KEY_ONLY_PROPERTIES = frozenset({"dataset_sensor"})
 
 # Properties for which the checker reads NOASSERTION as no value.
 _NOASSERTION_PROPERTIES = frozenset(
-    {"createdBy", "originatedBy", "software_copyrightText", "suppliedBy"}
+    {
+        "createdBy",
+        "createdUsing",
+        "originatedBy",
+        "software_copyrightText",
+        "suppliedBy",
+    }
 )
 
 
@@ -520,11 +526,13 @@ class Spdx3Adapter(SbomAdapter):
             bool: True if a value says something (see ``_is_stated``). If the
                 SPDX 3.0.1 model gives the property elements as values, one
                 does only if ``_refers_to_something``, and is not a none
-                individual if the elements are agents, as that names no one and
-                is not an agent (SPDX 3.0.1 Core/Individuals/NoneElement,
-                Core/Classes/Agent); if it gives it other objects, only one of
+                individual if the elements are agents or tools, as that names
+                none and is neither (SPDX 3.0.1 Core/Individuals/NoneElement,
+                Core/Classes/Agent, Core/Classes/Tool); if it gives it other
+                objects, only one of
                 ``_nested_objects`` does. The text of a license expression does
-                not if it ``is_blank_license_expression``.
+                not if it ``is_blank_license_expression``, nor does a package
+                URL that is not one (see ``is_identifier``).
         """
         value = self._get_values(obj, segment)
         if value is None:
@@ -536,12 +544,14 @@ class Spdx3Adapter(SbomAdapter):
                 issubclass(cls, spdx3.simplelicensing_AnyLicenseInfo) for cls in classes
             )
             refs = _as_list(value)
-            if all(issubclass(cls, spdx3.Agent) for cls in classes):
+            if all(issubclass(cls, (spdx3.Agent, spdx3.Tool)) for cls in classes):
                 none = SPDX3_NONE_AND_NOASSERTION_IRIS
                 refs = [r for r in refs if get_spdx3_element_id(r) not in none]
             value = [r for r in refs if self._refers_to_something(r, is_license)]
         elif classes:
             return bool(self._nested_objects(obj, segment, noassertion))
+        elif prop == "software_packageUrl":
+            return is_identifier(value, package_url=True)
         elif prop == "simplelicensing_licenseExpression":
             return not is_blank_license_expression(obj)
         return _is_stated(value, noassertion)

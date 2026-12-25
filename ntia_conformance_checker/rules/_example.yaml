@@ -59,6 +59,8 @@ rules:
     provision: requirement       # requirement|recommendation|permission
                                  # -> severity error|warning|none; omitted -> requirement
     status: active               # active|catalogue-only|tbd; omitted -> active
+    # not_checked_on: [spdx2]    # optional; SBOM specifications on which the
+    #                            # element has no form to check -> not-checked
     probe:                       # the check to run; omit for catalogue-only/tbd
       name: require_component_attribute   # registered probe (probes/presence.py)
       params: { attribute: name }         # kwargs passed to the probe

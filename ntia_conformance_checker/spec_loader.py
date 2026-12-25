@@ -140,7 +140,7 @@ def load_spec(path: str | Path) -> Spec:
 
     taxonomies = _build_taxonomies(spec_block.pop("taxonomies", None), yaml_path)
     spec_block["sbom_specs"] = _build_sbom_specs(
-        spec_block.get("sbom_specs", []), yaml_path
+        spec_block.get("sbom_specs", []), "spec sbom_specs", yaml_path
     )
     prefix = spec_block.get("rule_prefix", "")
     if not isinstance(prefix, str) or (
@@ -424,6 +424,9 @@ def _build_rule(
                 f"got {uris!r}"
             )
         data["element_concept_uris"] = tuple(uris)
+    data["not_checked_on"] = _build_sbom_specs(
+        data.get("not_checked_on", []), "rule not_checked_on", path
+    )
     return SpecRule(**data, probe=_build_rule_probe(probe_raw, data, path))
 
 
@@ -513,12 +516,13 @@ def _check_probe_attribute(probe: ProbeRef, element_id: str, where: str) -> None
         )
 
 
-def _build_sbom_specs(raw: Any, path: Path) -> tuple[str, ...]:
+def _build_sbom_specs(raw: Any, what: str, path: Path) -> tuple[str, ...]:
     """
-    Validate the spec's ``sbom_specs`` list.
+    Validate a list of SBOM specifications.
 
     Args:
-        raw: The YAML value; an empty list means any SBOM specification.
+        raw: The YAML value.
+        what: What the list is, for error messages.
         path: The YAML file, for error messages.
 
     Returns:
@@ -531,11 +535,11 @@ def _build_sbom_specs(raw: Any, path: Path) -> tuple[str, ...]:
         isinstance(v, str) and v in SUPPORTED_SBOM_SPECS for v in raw
     ):
         raise SpecLoadError(
-            f"{path}: spec sbom_specs must be a list drawn from "
+            f"{path}: {what} must be a list drawn from "
             f"{sorted(SUPPORTED_SBOM_SPECS)!r}; got {raw!r}"
         )
     if len(set(raw)) != len(raw):
-        raise SpecLoadError(f"{path}: spec sbom_specs has duplicates: {raw!r}")
+        raise SpecLoadError(f"{path}: {what} has duplicates: {raw!r}")
     return tuple(raw)
 
 

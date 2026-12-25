@@ -131,6 +131,8 @@ KWH = {"ai_energyUnit": "kilowattHour"}
         ],
         (f"{HASH}.algorithm/sha512", [_code("sha512"), _hash("sha256")], False),
         ("verifiedUsing.hashValue", [_code("sha512")], True),
+        ("verifiedUsing.hashValue", [_code("adler32")], False),
+        ("verifiedUsing.hashValue", [_code("sha512", "NOASSERTION")], False),
         ("verifiedUsing@IntegrityMethod", [_code("sha512")], True),  # Abstract
         *[
             (f"originatedBy@{type_}{rest}", [BASE + name for name in names], passes)

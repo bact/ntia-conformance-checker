@@ -54,6 +54,17 @@ def _element_id(rule: SpecRule) -> str:
     return str(attribute or rule.element_id)
 
 
+# Keys of the JSON report of every checker, each with the element that it is about.
+_JSON_KEY_ELEMENTS = {
+    "componentNames": "name",
+    "componentVersions": "version",
+    "componentIdentifiers": "unique_identifier",
+    "componentSuppliers": "supplier",
+    "componentConcludedLicenses": "concluded_license",
+    "componentCopyrightTexts": "copyright_notice",
+}
+
+
 # pylint: disable=too-many-instance-attributes
 class RuleBasedChecker(BaseChecker):
     """
@@ -73,6 +84,10 @@ class RuleBasedChecker(BaseChecker):
     #: Element ids in the order their rules are reported; rules of other
     #: elements follow, in spec order. Empty: spec order.
     _ELEMENT_ORDER: tuple[str, ...] = ()
+
+    #: Whether the JSON report has every key that other checkers have, also
+    #: those about elements that no rule reads.
+    _HAS_ALL_JSON_KEYS: bool = False
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
@@ -138,7 +153,7 @@ class RuleBasedChecker(BaseChecker):
         rows = [
             rule
             for rule in self._reported_rules()
-            if self._result_of(rule).outcome != "not-applicable"
+            if self._result_of(rule).outcome in ("present", "missing")
         ]
         self.table_elements = [
             (self._label(rule), self._result_of(rule).outcome == "present")
@@ -192,11 +207,20 @@ class RuleBasedChecker(BaseChecker):
             dict[str, Any]: The report of :class:`BaseChecker`, plus
                 ``ruleResults``: the result of every rule, in spec order, and
                 ``maturityLevel`` if the checker evaluates a level above the
-                baseline.
+                baseline. Unless ``_HAS_ALL_JSON_KEYS``, it has no
+                ``isNtiaConformant`` and no key about an element that no rule
+                reads, such as ``componentIdentifiers``, which is about SPDX
+                identifiers.
         """
         level = {"maturityLevel": self._maturity} if self._maturity else {}
+        report = super().output_json()
+        if not self._HAS_ALL_JSON_KEYS:
+            read = {_element_id(rule) for rule in self._spec.active_rules()}
+            left_out = {k for k, e in _JSON_KEY_ELEMENTS.items() if e not in read}
+            for key in {"isNtiaConformant", *left_out}:
+                del report[key]
         return {
-            **super().output_json(),
+            **report,
             **level,
             "ruleResults": [
                 {
@@ -279,7 +303,7 @@ class RuleBasedChecker(BaseChecker):
         """Check if the spec has rules that affect the verdict, but none was
         evaluated on this SBOM."""
         outcomes = self._blocking_outcomes()
-        return outcomes == {"not-applicable"}
+        return bool(outcomes) and outcomes <= {"not-applicable", "not-checked"}
 
     def _maturity_label(self) -> str:
         """
@@ -382,14 +406,18 @@ class RuleBasedChecker(BaseChecker):
         if not covered or not self._no_requirement_checked():
             return
         rules = self._spec.blocking_rules(self._maturity)
+        rules = tuple(r for r in rules if self.sbom_spec not in r.not_checked_on)
         kinds = sorted({k for rule in rules for k in self._spec.component_kinds(rule)})
-        self._conformance_messages.append(
-            ValidationMessage(
-                f"No requirement of {self._spec.id!r} applies to this SBOM: it has "
-                f"no component of the kinds that they are about: {', '.join(kinds)}.",
-                ValidationContext(),
-            )
+        text = (
+            f"No requirement of {self._spec.id!r} applies to this SBOM: it has "
+            f"no component of the kinds that they are about: {', '.join(kinds)}."
         )
+        if not rules:
+            text = (
+                f"No requirement of {self._spec.id!r} can be checked on "
+                f"{self.sbom_spec} SBOMs."
+            )
+        self._conformance_messages.append(ValidationMessage(text, ValidationContext()))
 
     def _sort_components_by_provision(self) -> None:
         """
@@ -713,7 +741,7 @@ class RuleBasedChecker(BaseChecker):
         """
         rule_id = self._spec.rule_id(rule)
         kinds = rule.probe.component_kinds if rule.probe else ()
-        if rule.status != "active":
+        if rule.status != "active" or self.sbom_spec in rule.not_checked_on:
             return RuleResult(rule_id=rule_id, outcome="not-checked")
         if rule.maturity > self._maturity:
             return RuleResult(rule_id=rule_id, outcome="out-of-scope")

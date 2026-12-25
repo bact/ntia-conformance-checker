@@ -32,6 +32,8 @@ class FSCT3Checker(RuleBasedChecker):
         https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
     """
 
+    _HAS_ALL_JSON_KEYS = True
+
     MIN_ELEMENTS = [
         "name",
         "version",

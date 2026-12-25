@@ -174,7 +174,7 @@ def test_kinds(
     assert sorted(found) == sorted(failing)
 
 
-def _identifier(type_: str, identifier: str = "x") -> list[dict[str, str]]:
+def _identifier(type_: str, identifier: str = "pkg:generic/x") -> list[dict[str, str]]:
     return [
         {
             "type": "ExternalIdentifier",

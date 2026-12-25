@@ -109,7 +109,7 @@ class BaseChecker(ABC):
         ),
     }
 
-    compliance_standard: str = ""  # bsi, fsct3, ntia
+    compliance_standard: str = ""  # bsi, cisa2026, fsct3, ntia
     sbom_spec: str = ""  # spdx2, spdx3
 
     # These are detectable by spdx-tools, so not needed for now.
@@ -397,9 +397,13 @@ class BaseChecker(ABC):
                 SBOM specification does not tell the kind.
         """
         attr = _COMPONENT_ELEMENT_ATTRS.get(element_id)
-        if attr is None:
-            raise ValueError(f"Cannot evaluate component element {element_id!r}")
-        missing: list[tuple[str, str]] = list(getattr(self, attr))
+        missing: list[tuple[str, str]] = (
+            list(getattr(self, attr))
+            if attr
+            else self.adapter.get_components_without(
+                element_id, self.reachable_component_ids
+            )
+        )
         if kind == "component":
             return missing
         of_kind = self.adapter.get_components_of_kind(
@@ -431,7 +435,7 @@ class BaseChecker(ABC):
             return self.adapter.has_author_of_type(agent_types)
         attr = _DOCUMENT_ELEMENT_ATTRS.get(element_id)
         if attr is None:
-            raise ValueError(f"Cannot evaluate document element {element_id!r}")
+            return self.adapter.has_document_element(element_id)
         return bool(getattr(self, attr))
 
     def components_without_property(
