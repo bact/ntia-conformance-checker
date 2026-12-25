@@ -149,6 +149,7 @@ class RuleBasedChecker(BaseChecker):
         self._report_empty_maturity_levels()
         self._report_uncovered_sbom_spec()
         self._report_inapplicable_requirements()
+        self._report_advisory()
         self._sort_components_by_provision()
         rows = [
             rule
@@ -416,6 +417,28 @@ class RuleBasedChecker(BaseChecker):
             text = (
                 f"No requirement of {self._spec.id!r} can be checked on "
                 f"{self.sbom_spec} SBOMs."
+            )
+        self._conformance_messages.append(ValidationMessage(text, ValidationContext()))
+
+    def _report_advisory(self) -> None:
+        """
+        State what a result of the spec means, and what was not checked.
+
+        Only for a spec with an :attr:`~.spec.Spec.advisory`. The rules that
+        are ``not-checked`` are named by their element.
+        """
+        if not self._spec.advisory:
+            return
+        unchecked = [
+            rule.element_description or self._spec.rule_id(rule)
+            for rule in self._spec.rules
+            if self._result_of(rule).outcome == "not-checked"
+        ]
+        text = f"Advisory: {self._spec.advisory}"
+        if unchecked:
+            text += (
+                f" Not checked ({len(unchecked)} of {len(self._spec.rules)} "
+                f"rules): {', '.join(unchecked)}."
             )
         self._conformance_messages.append(ValidationMessage(text, ValidationContext()))
 

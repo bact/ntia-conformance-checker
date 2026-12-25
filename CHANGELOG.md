@@ -71,10 +71,13 @@ and this project adheres to [Semantic Versioning][semver].
   `SbomChecker(compliance="cisa2026")`. It has a rule for each of the 17 data
   fields; README lists what is checked. Not checked, as SPDX has no form for them
   that the checker can read: SBOM author signature and SBOM version; on SPDX 3,
-  data format name and tool version; on SPDX 2, generation context. `ntia` stays a
+  data format name and tool version; on SPDX 2, generation context. Every report
+  names them in an advisory. `ntia` stays a
   separate standard and does not change ([#NNN])
 - In rule files ([#NNN]):
   - `not_checked_on`: the SBOM specifications on which a rule is `not-checked`
+  - `advisory`, in `spec`: a text on what a result means, which every report states
+    with the elements that are not checked
   - the elements `producer`, `software_identifier`, `cryptographic_hash`,
     `hash_algorithm`, `tool_name` and `tool_version`, read on SPDX 2
   - `NoneElement`, or a `Tool` with the name `NOASSERTION`, is not a value of

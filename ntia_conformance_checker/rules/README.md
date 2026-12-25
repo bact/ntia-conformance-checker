@@ -340,6 +340,12 @@ of the element that can be checked:
 On these the rule is `not-checked` and does not affect the verdict. A rule that is
 checked on none has `status: catalogue-only` and no probe instead.
 
+## Spec options
+
+| Key of `spec` | Effect |
+| --- | --- |
+| `advisory` | a text, not blank, on what a result means, such as that the elements are not mandatory; every report states it as an advisory, followed by the elements of the rules that are not checked |
+
 ## Provisions
 
 | `provision` | If something is missing |

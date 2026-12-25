@@ -127,12 +127,28 @@ def _reference(type_: str) -> Sbom:
     return {"type": "ExternalRef", "externalRefType": type_, "locator": ["x"]}
 
 
+NOT_CHECKED_NOTE = {
+    "spdx2": "Not checked (3 of 17 rules): SBOM author signature, SBOM generation "
+    "context, SBOM version.",
+    "spdx3": "Not checked (4 of 17 rules): SBOM author signature, SBOM data format "
+    "name, SBOM tool version, SBOM version.",
+}
+
+
+def _messages(checker: RuleBasedChecker) -> list[str]:
+    return [m.validation_message for m in checker.conformance_messages]
+
+
 @pytest.mark.parametrize("sbom_spec", NOT_CHECKED)
 def test_conformant(sbom_spec: str) -> None:
     """Every rule that can be checked passes, and the others are listed."""
     checker = _check(DATA / f"conformant_{sbom_spec}.json", sbom_spec)
     assert checker.compliant
-    assert not checker.validation_messages and not checker.conformance_messages
+    assert not checker.validation_messages
+    (message,) = _messages(checker)
+    assert message.endswith(NOT_CHECKED_NOTE[sbom_spec])
+    for report in (checker.output_html(), json.dumps(checker.output_sarif())):
+        assert NOT_CHECKED_NOTE[sbom_spec] in report
     assert _rules(checker, "not-checked") == NOT_CHECKED[sbom_spec]
     assert len(_rules(checker, "present")) == 17 - len(NOT_CHECKED[sbom_spec])
     assert len(checker.table_elements) == len(_rules(checker, "present"))
@@ -306,7 +322,7 @@ def test_what_counts(tmp_path: Path, sbom_spec: str, case: str) -> None:
     checker = _edited(tmp_path, sbom_spec, edit)
     assert not checker.parsing_errors
     assert _rules(checker, "missing") == set(missing.split())
-    messages = [m.validation_message for m in checker.conformance_messages]
+    messages = _messages(checker)[:-1]  # The last names what is not checked
     assert len(messages) == bool(advisory)
     assert all(advisory in message for message in messages)
     if not checker.validation_messages:

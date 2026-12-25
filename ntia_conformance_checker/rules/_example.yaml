@@ -20,6 +20,8 @@ spec:
   # sbom_specs: [spdx3]          # optional; SBOM specifications the standard
   #                              # can be checked on (default: any)
   uri: https://example.org/demo  # fallback help URL when a rule omits its own
+  # advisory: Not mandatory.     # optional; what a result means; reports state
+  #                              # it with the rules that are not checked
   taxonomies:                    # output-format-agnostic taxonomy names (optional)
     category: demo-elements      # SARIF category-taxonomy / OSCAL catalog id
     clause: demo-clauses         # SARIF clause-taxonomy; omit to disable

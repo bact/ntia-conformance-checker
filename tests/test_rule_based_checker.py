@@ -19,6 +19,7 @@ from ntia_conformance_checker import (
     RuleBasedChecker,
     SbomChecker,
 )
+from ntia_conformance_checker.constants import SUPPORTED_COMPLIANCE_STANDARDS_DESC
 from ntia_conformance_checker.model import COMPONENT_ELEMENT_IDS, Finding
 from ntia_conformance_checker.probes._registry import _PROBES
 from ntia_conformance_checker.spec import (
@@ -744,3 +745,56 @@ def test_missing_info_covers_rules_above_the_baseline() -> None:
     assert LicenseChecker(str(DATA / SPDX3), sbom_spec="spdx3").MIN_ELEMENTS == [
         "concluded_license"
     ]
+
+
+_NOT_CHECKED_RULE = SpecRule(
+    number=2, slug="demo-b", spec_category="c", status="catalogue-only"
+)
+_UNCHECKED = (
+    replace(_NOT_CHECKED_RULE, element_description="thing"),
+    replace(_NOT_CHECKED_RULE, number=3, slug="demo-c"),
+)
+_ADVICE = "Advisory: Not mandatory."
+_LISTED = f"{_ADVICE} Not checked (2 of 3 rules): thing, SBOM-DEMO-C-003."
+_ISSUES = "The following conformance issues were found:"
+_ADVISORIES = "The following advisories apply to this result:"
+
+
+@pytest.fixture(name="demo_standard")
+def _demo_standard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the text and HTML reports name the spec of :func:`_spec`."""
+    monkeypatch.setitem(SUPPORTED_COMPLIANCE_STANDARDS_DESC, "demo", "Demo")
+
+
+@pytest.mark.usefixtures("demo_standard")
+@pytest.mark.parametrize(
+    ("unchecked", "path", "message", "heading"),
+    [
+        (_UNCHECKED, SPDX3, "", ""),  # The spec has no advisory
+        ((), SPDX3, _ADVICE, _ADVISORIES),
+        (_UNCHECKED, SPDX3, _LISTED, _ADVISORIES),
+        # With the message that the spec does not cover SPDX 2
+        ((), SPDX2, _ADVICE, _ISSUES),
+    ],
+)
+def test_advisory_is_reported(
+    capsys: pytest.CaptureFixture[str],
+    unchecked: tuple[SpecRule, ...],
+    path: str,
+    message: str,
+    heading: str,
+) -> None:
+    """Every report states the advisory of a spec, with the rules that are not
+    checked; a list of advisories only is not headed as issues."""
+    advisory = "Not mandatory." if message else ""
+    spec = _spec(_rule("author"), *unchecked)
+    checker = _check(path, replace(spec, advisory=advisory, sbom_specs=("spdx3",)))
+    checker.print_table_output()
+    text, html = capsys.readouterr().out, checker.output_html()
+    json_report = json.dumps(checker.output_json()["conformanceMessages"])
+    for report in (text, html, json_report, json.dumps(checker.output_sarif())):
+        assert report.count("Advisory:") == bool(message) and message in report
+        assert ("Not checked (" in report) is (message == _LISTED)
+    for report in (text, html):
+        assert {h for h in (_ISSUES, _ADVISORIES) if h in report} == {heading} - {""}
+    assert ("Validation message:" in html) is (heading == _ISSUES)

@@ -276,6 +276,8 @@ _REJECTED = {
         "id: demo", "id: demo\n  sbom_specs: [spdx3, spdx3]"
     ),
     "sbom_specs scalar": _GOOD.replace("id: demo", "id: demo\n  sbom_specs: spdx3"),
+    "advisory is not text": _GOOD.replace("id: demo", "id: demo\n  advisory: [a]"),
+    "blank advisory": _GOOD.replace("id: demo", "id: demo\n  advisory: '  '"),
     "bad provision": _with("provision: shall"),
     "bad status": _with("status: enabled"),
     "undeclared maturity": _with("maturity: 1"),

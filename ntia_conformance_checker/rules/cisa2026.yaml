@@ -40,6 +40,10 @@ spec:
   rule_prefix: BOM-CISA2026
   title: 2026 CISA SBOM Minimum Elements
   uri: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
+  advisory: >-
+    "Conformant" says that every element that this tool checks was found. For the
+    elements that are not checked, SPDX has no field, or none that this tool can
+    read.
   taxonomies:
     category: cisa2026-minimum-elements
 

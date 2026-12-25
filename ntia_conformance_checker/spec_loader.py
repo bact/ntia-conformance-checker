@@ -16,6 +16,7 @@ the schema:
         title: 2021 NTIA SBOM Minimum Elements
         sbom_specs: [spdx2, spdx3]               # optional; default any
         uri: https://...
+        advisory: The elements are not mandatory.  # optional; stated in reports
         taxonomies:                              # output-format-agnostic names
             category: ntia-minimum-elements
             clause: ntia-clauses
@@ -150,6 +151,7 @@ def load_spec(path: str | Path) -> Spec:
             f"{yaml_path}: spec rule_prefix must match {_RULE_PREFIX_RE.pattern!r}; "
             f"got {prefix!r}"
         )
+    _reject_blank_advisory(spec_block.get("advisory", ""), yaml_path)
     categories = tuple(
         _build_category(c, yaml_path)
         for c in _require_list(raw, "categories", yaml_path)
@@ -541,6 +543,21 @@ def _build_sbom_specs(raw: Any, what: str, path: Path) -> tuple[str, ...]:
     if len(set(raw)) != len(raw):
         raise SpecLoadError(f"{path}: {what} has duplicates: {raw!r}")
     return tuple(raw)
+
+
+def _reject_blank_advisory(advisory: str, path: Path) -> None:
+    """
+    Check that the spec's ``advisory`` is not only white space.
+
+    Args:
+        advisory: The YAML value; an empty one means that there is no advisory.
+        path: The YAML file, for error messages.
+
+    Raises:
+        SpecLoadError: If ``advisory`` is blank but not empty.
+    """
+    if advisory and not advisory.strip():
+        raise SpecLoadError(f"{path}: spec advisory is blank; got {advisory!r}")
 
 
 def _build_taxonomies(raw: Any, path: Path) -> SpecTaxonomies:

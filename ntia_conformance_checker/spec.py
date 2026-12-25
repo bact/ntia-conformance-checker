@@ -487,6 +487,11 @@ class Spec:
     """General documentation URL for the standard.  Used as the fallback
     when a :class:`SpecRule` does not provide its own ``spec_clause_uri``."""
 
+    advisory: str = ""
+    """What a result of the standard means, e.g. that its elements are not
+    mandatory.  Reports state it as an advisory, followed by the elements of
+    the rules that are not checked.  Empty states neither."""
+
     # -- Content ----------------------------------------------------------
 
     categories: tuple[SpecCategory, ...] = field(default_factory=tuple)

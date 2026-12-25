@@ -192,8 +192,8 @@ a separate standard (`ntia`). Each of their 17 data fields has a rule:
 | Component Name | package name | `name` |
 | Component Version | package version | `software_packageVersion` |
 
-- "Conformant" means that every element that is checked was found. The JSON and
-  SARIF reports list the elements that are `not-checked`, as SPDX has no form for
+- "Conformant" means that every element that is checked was found. An advisory in
+  every report names the elements that are not checked, as SPDX has no form for
   them that the checker can read. The Practices and Processes elements are about how
   an organization works with SBOMs, so they have no rule.
 - The document uses "should" for all of its elements. That each data field is
