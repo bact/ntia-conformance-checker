@@ -13,8 +13,8 @@
 # sub-rule (`sub`) is a part that the source names in the Description or
 # Example column of the element.
 #
-# From the BOM vocabulary 0.9.0-rc1, https://w3id.org/bom/req/g7ai2026/ (rule
-# catalogue g7ai2026.rules.json at commit 1f6da02): rule ids, slugs, which
+# From the BOM vocabulary 0.9.0, https://w3id.org/bom/req/g7ai2026/ (rule
+# catalogue g7ai2026.rules.json): rule ids, slugs, which
 # sub-rules an element has, the aggregation of an element with sub-rules, and the
 # provision. g7ai.md lists the four sub-rules that are not here yet.
 #

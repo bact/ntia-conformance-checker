@@ -76,7 +76,7 @@ and this project adheres to [Semantic Versioning][semver].
   indexes are in `sub_rule_rows`), and SARIF relates the rules
 - Partial support for the G7 SBOM for AI: Minimum Elements (2026), for SPDX 3
   only: `--comply g7ai`. Of its 83 rules (50 elements and 33 parts of them, from
-  the BOM vocabulary 0.9.0-rc1), 54 are checked: 37 elements and 17 parts,
+  the BOM vocabulary 0.9.0), 54 are checked: 37 elements and 17 parts,
   as the presence of the SPDX 3.0.1 property or relationship that states them,
   for the SBOM, the system, and each AI model and dataset; the security policy
   and the vulnerability reference can be those of the system or of the models.
@@ -202,7 +202,7 @@ and this project adheres to [Semantic Versioning][semver].
   evaluated once, when the checker is
   created: changing a `components_without_*` list afterwards does not change
   what `check_compliance()` returns ([#525])
-- Rule ids of rule files follow the BOM vocabulary 0.3.0-dev
+- Rule ids of rule files follow the BOM vocabulary 0.9.0
   (<https://w3id.org/bom/>), e.g.
   `BOM-NTIA2021-DF-001` and `BOM-FSCT2024-COMP-001`. A rule file sets the
   prefix with `rule_prefix`; without it the id starts with `SBOM-<ID>` ([#535])
@@ -224,7 +224,7 @@ and this project adheres to [Semantic Versioning][semver].
   `OPTIONAL_COMPONENT_OF`) as a dependency relationship, like `contains`; see
   Q6 in `FAQ.md` ([#505])
 - Rule slugs in `rules/ntia.yaml` and `rules/fsct3.yaml` follow the BOM
-  vocabulary 0.3.0-dev (<https://w3id.org/bom/>): `<spec>-<term>-missing`,
+  vocabulary 0.9.0 (<https://w3id.org/bom/>): `<spec>-<term>-missing`,
   e.g. `fsct3-supplier-name-missing` is now `fsct3-component-supplier-missing`.
   The SARIF report names a rule by its slug, in PascalCase ([#532])
 - The FSCT3 compliance standard id is `fsct3`, the id of its rule spec:

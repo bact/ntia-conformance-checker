@@ -11,7 +11,7 @@ SPDX-License-Identifier: Apache-2.0
 [Software Bill of Materials for AI: Minimum Elements][g7ai] (G7 Cybersecurity
 Working Group, 2026). The rules are in [`g7ai.yaml`](g7ai.yaml). Their ids,
 slugs, provisions and sub-rules are those of the [BOM vocabulary][ontology]
-0.9.0-rc1, at commit 1f6da02, but for
+0.9.0, but for
 [four sub-rules](#sub-rules-of-the-vocabulary-that-are-not-here-yet). The probes
 are this checker's own: each accepts evidence that, alone, shows what the text of
 the element asks for, by the SPDX 3.0.1 definition of the property or
@@ -148,7 +148,7 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
 | --- | --- | --- | --- | --- |
 | `MD-001` | SBOM author | requirement | yes | an agent with a `name`, not a `SoftwareAgent`, or an imported one, in `createdBy` of the document, or of every root `Bom` |
 | `MD-002` | SBOM version | requirement | no: informative | no property for the version of an SBOM |
-| `MD-003` | SBOM data format name | requirement | no: gap | no property for the name of the format |
+| `MD-003` | SBOM data format name | requirement | no: informative | no property for the name of the format |
 | `MD-004` | SBOM data format version | requirement | yes | `specVersion` of the document, or of every root `Bom` |
 | `MD-005` | SBOM author signature | requirement | no: gap | no property for a signature |
 | `MD-006` | SBOM tool name | requirement | yes | `name` of a tool in `createdUsing` of the document, or of every root `Bom` |
@@ -228,7 +228,7 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
 | `SP-003` | Cybersecurity policy information | requirement | yes | an `externalRef` of type `securityPolicy`, of the system or of the models |
 | `SP-004` | Vulnerability referencing | requirement | yes | an `externalRef` of type `securityAdvisory`, `vulnerabilityExploitabilityAssessment` or `vulnerabilityDisclosureReport`, or a `security_ExploitCatalogVulnAssessmentRelationship` to the component, of the system or of the models |
 | `KPI-001` | Security metrics | requirement | no: informative | no property for a security metric |
-| `KPI-002` | Operational performance KPIs | requirement | no: gap | no property for operational indicators |
+| `KPI-002` | Operational performance KPIs | requirement | no: informative | no property for operational indicators |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -270,6 +270,15 @@ the AI system" and §2.4 about "datasets used during the whole life cycle of the
   catalogue: "in case of synthetic data, the methods used to create it" (§2.4) is
   `DP-006.4`, which is not checked, as its absence is no finding (`presenceProbe`
   is false), and a roll-up passes on checked sub-rules only.
+- `DP-006.3` also reads `ai_modelDataPreprocessing` of a model that is `trainedOn`
+  the dataset, a related match in the catalogue.
+- `MDL-009.1` reads `ai_typeOfModel`. In the catalogue it is a gap: the property is
+  about the type of learning, which is `MDL-011.1`.
+- `INF-001` accepts the purposes `library` and `framework`, a broad match in the
+  catalogue.
+- `NoneElement` passes `MD-010`, `MDL-006.5` and, by `hasOptionalComponent`,
+  `SLP-002`; `NoneLicense` passes `MDL-012` and `DP-010`. In the catalogue no value
+  that says "none" passes a G7 rule.
 
 ## Sub-rules of the vocabulary that are not here yet
 

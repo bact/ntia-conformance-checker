@@ -9,7 +9,7 @@
 # Source: https://www.cisa.gov/resources-tools/resources/2026-minimum-elements-software-bill-materials-sbom
 #
 # The source has no numbered clauses, so `spec_clause_name` is the heading path.
-# Rule ids, slugs and provisions follow the BOM vocabulary 0.9.0-rc1,
+# Rule ids, slugs and provisions follow the BOM vocabulary 0.9.0,
 # https://w3id.org/bom/req/cisa2026/.
 #
 # Provision. The source uses plain "should": "The minimum elements specify the
