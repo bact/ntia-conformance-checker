@@ -274,6 +274,16 @@ and this project adheres to [Semantic Versioning][semver].
 - When an SPDX 3 document has several roots that are an `Sbom`, the SBOM type
   is checked on each of them, and "SBOM generation context (SBOM type)
   provided?" is true only when every `Sbom` has a type ([#509])
+- `--comply bsi`: a source code URI must be an external reference of type
+  `sourceArtifact` (BSI TR-03183-2 v2.1.0 §8.2 Table 11 "Source code URI") or
+  `vcs` (a repository URL, §5.2.4 Table 5) with a locator; any other external
+  reference no longer counts ([#515])
+- `--output-file` is honored with `--output print` (the default): the text
+  report is written to the file instead of only printing to the console
+  ([#517])
+- Validation message context fields that are unset are `null` in the JSON
+  report instead of the string `"None"`, and `elementType` is the plain
+  enum name in JSON, text and HTML reports ([#523])
 - The `Licensing/None` and `Licensing/NoAssertion` IRIs, which the SPDX 3.0.1
   model says are the same as `NoneLicense` and `NoAssertionLicense`, are read
   as such, not as missing elements. A `hasConcludedLicense` to
@@ -283,13 +293,6 @@ and this project adheres to [Semantic Versioning][semver].
   license expression ([#NNN])
 - `https://spdx.org/`, which the SPDX 3.0.1 model says is the same as
   `SpdxOrganization`, is read as such, not as a missing element ([#NNN])
-- `--comply bsi`: a source code URI must be an external reference of type
-  `sourceArtifact` (BSI TR-03183-2 v2.1.0 §8.2 Table 11 "Source code URI") or
-  `vcs` (a repository URL, §5.2.4 Table 5) with a locator; any other external
-  reference no longer counts ([#515])
-- `--output-file` is honored with `--output print` (the default): the text
-  report is written to the file instead of only printing to the console
-  ([#517])
 
 [#502]: https://github.com/spdx/ntia-conformance-checker/pull/502
 [#503]: https://github.com/spdx/ntia-conformance-checker/pull/503
@@ -302,6 +305,7 @@ and this project adheres to [Semantic Versioning][semver].
 [#519]: https://github.com/spdx/ntia-conformance-checker/pull/519
 [#520]: https://github.com/spdx/ntia-conformance-checker/pull/520
 [#522]: https://github.com/spdx/ntia-conformance-checker/pull/522
+[#523]: https://github.com/spdx/ntia-conformance-checker/issues/523
 [#524]: https://github.com/spdx/ntia-conformance-checker/pull/524
 [#525]: https://github.com/spdx/ntia-conformance-checker/pull/525
 [#526]: https://github.com/spdx/ntia-conformance-checker/pull/526
