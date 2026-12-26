@@ -14,7 +14,7 @@
 # but for the exceptions in tests/test_bsi_rules.py. The other rows have no rule.
 #
 # "§" and "Table" are those of BSI TR-03183-2 v2.1.0. Rule ids and slugs follow the
-# BOM vocabulary 0.9.0-rc1, https://w3id.org/bom/req/bsi2025/.
+# BOM vocabulary 0.9.0, https://w3id.org/bom/req/bsi2025/.
 #
 # Provision. "MUST" (§4, §5.2.2) is a `requirement` and "MAY" (§5.2.5) a
 # `permission`, by the words of §2. "MUST additionally be provided, if it exists"
