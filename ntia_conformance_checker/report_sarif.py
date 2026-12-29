@@ -496,6 +496,8 @@ def _descriptor(spec: Spec, rule: SpecRule, checked: bool) -> dict[str, Any]:
         full += " The checker lists this rule but did not check it."
     elif parent is not None and parent.is_roll_up:
         full += f" Its result is reported through {spec.rule_id(parent)}."
+    if checked and rule.check_limitation:
+        full += f" {rule.check_limitation}"
     properties = {
         "elementId": rule.element_id,
         "elementConceptUris": list(rule.element_concept_uris),
