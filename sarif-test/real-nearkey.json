@@ -1,4 +1,6 @@
 {
+
+
   "SPDXID": "SPDXRef-DOCUMENT",
   "spdxVersion": "SPDX-2.3",
   "creationInfo": {
@@ -85,6 +87,7 @@
   "packages": [
     {
       "SPDXID": "SPDXRef-Package",
+      "supplier": "Organization: Test",
       "name": "glibc",
       "versionInfo": "2.11.1",
       "downloadLocation": "http://ftp.gnu.org/gnu/glibc/glibc-ports-2.15.tar.gz",
