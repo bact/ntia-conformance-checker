@@ -121,8 +121,8 @@ def test_reports_agree_with_the_rule_result(  # pylint: disable=too-many-argumen
     results = checker.output_sarif()["runs"][0]["results"]
     kind = "pass" if passes else "fail"
     assert {r["ruleId"]: r["kind"] for r in results} == {
-        "SBOM-DEMO-C-001": kind,
-        "SBOM-DEMO-C-002": kind,
+        "CUSTOM-DEMO-C-001": kind,
+        "CUSTOM-DEMO-C-002": kind,
     }
 
     checker.print_table_output(verbose=True)
@@ -486,7 +486,7 @@ def test_checker_rejects(
     assert rule.probe
     probe = replace(rule.probe, overrides=overrides)
     rules = (spec.rules[0], replace(rule, probe=probe, status=status))
-    with pytest.raises(ValueError, match=f"'demo', rule SBOM-DEMO-C-002: {message}"):
+    with pytest.raises(ValueError, match=f"'demo', rule CUSTOM-DEMO-C-002: {message}"):
         RuleBasedChecker(
             str(SPDX3), compliance=replace(spec, rules=rules), sbom_spec="spdx3"
         )
@@ -519,7 +519,7 @@ def test_checker_rejects_acceptance(
     """``accept_with_advisory`` is checked in a spec not loaded from a file."""
     spec = _load(tmp_path, _supplier())
     rules = (spec.rules[0], replace(spec.rules[1], probe=ref))
-    with pytest.raises(ValueError, match=f"rule SBOM-DEMO-C-002: {message}"):
+    with pytest.raises(ValueError, match=f"rule CUSTOM-DEMO-C-002: {message}"):
         RuleBasedChecker(
             str(SPDX3), compliance=replace(spec, rules=rules), sbom_spec="spdx3"
         )
@@ -568,7 +568,7 @@ def test_rule_out_of_scope_keeps_the_probe_result(
     checker = RuleBasedChecker(
         str(NO_SUPPLIER), compliance=spec, sbom_spec="spdx3", maturity=maturity
     )
-    outcome = checker.rule_results()["SBOM-DEMO-C-001"].outcome
+    outcome = checker.rule_results()["CUSTOM-DEMO-C-001"].outcome
     assert outcome == ("present" if adopted else "out-of-scope")
     assert bool(checker.components_without_suppliers) is not adopted
     assert checker.output_json()["componentSuppliers"]["allProvided"] is adopted
@@ -945,7 +945,7 @@ def test_no_assertion_in_any_probe(
     checker = RuleBasedChecker(str(path), compliance=spec, sbom_spec="spdx3")
     assert checker.table_elements == [("A?", names is not None), ("B?", True)]
     messages = [m.validation_message for m in checker.conformance_messages]
-    expected = f"Advisory: demo-a {NOT_KNOWN} (SBOM-DEMO-C-001), for these "
+    expected = f"Advisory: demo-a {NOT_KNOWN} (CUSTOM-DEMO-C-001), for these "
     expected += f"components: {names}."
     assert messages == [expected][: bool(names)]
 
