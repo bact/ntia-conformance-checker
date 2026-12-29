@@ -1,6 +1,6 @@
+
+
 {
-
-
   "SPDXID": "SPDXRef-DOCUMENT",
   "spdxVersion": "SPDX-2.3",
   "creationInfo": {
@@ -87,6 +87,7 @@
   "packages": [
     {
       "SPDXID": "SPDXRef-Package",
+      "supplier": "Organization: Test",
       "name": "glibc",
       "versionInfo": "2.11.1",
       "downloadLocation": "http://ftp.gnu.org/gnu/glibc/glibc-ports-2.15.tar.gz",
@@ -133,7 +134,6 @@
       "releaseDate": "2012-01-29T18:30:22Z",
       "sourceInfo": "uses glibc-2_11-branch from git://sourceware.org/git/glibc.git.",
       "summary": "GNU C library.",
-      "supplier": "NOASSERTION",
       "validUntilDate": "2014-01-29T18:30:22Z"
     },
     {
