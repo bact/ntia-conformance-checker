@@ -12,11 +12,11 @@
 
 spec:
   id: demo                       # machine id; lowercase, [a-z][a-z0-9]*.
-                                 # Uppercased into rule ids: SBOM-DEMO-...
+                                 # Uppercased into rule ids: CUSTOM-DEMO-...
                                  # (unless rule_prefix is set)
   title: Demo Example Standard   # human-readable name (shown in reports)
   # rule_prefix: BOM-DEMO        # optional; rule ids become <prefix>-<CAT>-<NNN>
-  #                              # (default: SBOM-<ID>)
+  #                              # (default: CUSTOM-<ID>)
   # sbom_specs: [spdx3]          # optional; SBOM specifications the standard
   #                              # can be checked on (default: any)
   uri: https://example.org/demo  # fallback help URL when a rule omits its own
@@ -64,6 +64,8 @@ rules:
                                  # may treat each entry as skos:exactMatch.
     competency_question: All component names provided?   # report-table label
     warning: An SBOM component should have a name.       # diagnostic prose
+    # check_limitation: The check does not cover X.   # optional; what of the clause
+                                 # the check leaves out, for SARIF
     maturity: 0                  # which tier requires it; omitted -> 0
     provision: requirement       # requirement|recommendation|permission
                                  # -> severity error|warning|none; omitted -> requirement
@@ -97,14 +99,14 @@ rules:
   # A roll-up: passes if any sub-rule passes, or every one with all-of.
   # It has no probe. With self-only a rule keeps its own probe and its sub-rules
   # count separately. See README.md.
-  - number: 3                    # SBOM-DEMO-DF-003
+  - number: 3                    # CUSTOM-DEMO-DF-003
     slug: demo-component-origin-missing
     spec_category: data-fields
     element_description: component origin
     competency_question: All component origins provided?
     aggregation: any-of          # any-of|all-of|self-only; omit without sub-rules
   - number: 3                    # category and number of the parent
-    sub: 1                       # 1..99; SBOM-DEMO-DF-003.1
+    sub: 1                       # 1..99; CUSTOM-DEMO-DF-003.1
     parent: demo-component-origin-missing   # slug of the parent
     slug: demo-component-supplier-missing
     spec_category: data-fields
