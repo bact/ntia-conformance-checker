@@ -24,7 +24,7 @@ output format (text table, JSON, SARIF, future OSCAL):
 
 Rule identifiers follow the ``[SPEC]-[CATEGORY]-[NNN]`` convention of the
 BOM requirements ontology (https://w3id.org/bom), e.g.
-``BOM-NTIA2021-DF-001``.  ``SPEC`` is :attr:`Spec.rule_prefix`, or ``SBOM-``
+``BOM-NTIA2021-DF-001``.  ``SPEC`` is :attr:`Spec.rule_prefix`, or ``CUSTOM-``
 plus the uppercased :attr:`Spec.id` when that is empty -- the edition is part
 of the id because each edition is a distinct standard with its own
 requirements; ``CATEGORY`` is
@@ -419,6 +419,11 @@ class SpecRule:
     wording in code.  Empty falls back to
     ``"{element_description.capitalize()} is missing."``."""
 
+    check_limitation: str = ""
+    """What the check of the rule does not cover of the clause that it cites, in
+    one sentence.  SARIF adds it to the rule's ``fullDescription.text``.  Empty if
+    the check covers the clause."""
+
     # -- Maturity / provision / status ------------------------------------
 
     maturity: int = 0
@@ -535,7 +540,7 @@ class Spec:  # pylint: disable=too-many-public-methods
     rule_prefix: str = ""
     """Prefix of every rule id, e.g. ``"BOM-NTIA2021"`` (source-spec token and
     edition year, as in the BOM requirements ontology).  Empty selects the
-    default ``SBOM-<ID>`` form."""
+    default ``CUSTOM-<ID>`` form."""
 
     sbom_specs: tuple[str, ...] = ()
     """SBOM specifications (``"spdx2"``, ``"spdx3"``) the standard can be checked
@@ -634,11 +639,11 @@ class Spec:  # pylint: disable=too-many-public-methods
         """Compose the rule id ``[SPEC]-[CAT]-[NNN]``, plus ``.[M]`` for a
         sub-rule.
 
-        The ``SPEC`` segment is :attr:`rule_prefix`, or ``SBOM-`` plus
+        The ``SPEC`` segment is :attr:`rule_prefix`, or ``CUSTOM-`` plus
         :attr:`id` uppercased when that is empty.
         """
         cat = self.category(rule.spec_category)
-        prefix = self.rule_prefix or f"SBOM-{self.id.upper()}"
+        prefix = self.rule_prefix or f"CUSTOM-{self.id.upper()}"
         suffix = f".{rule.sub}" if rule.sub else ""
         return f"{prefix}-{cat.code}-{rule.number:03d}{suffix}"
 

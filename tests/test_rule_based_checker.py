@@ -117,10 +117,10 @@ def test_rule_result(
     assert checker.compliant is compliant
 
     findings = checker.rule_findings()
-    assert list(findings) == ["SBOM-DEMO-C-001"]
+    assert list(findings) == ["CUSTOM-DEMO-C-001"]
     if element_id == "supplier":
         missing = checker.components_without_suppliers
-        assert findings["SBOM-DEMO-C-001"] == [
+        assert findings["CUSTOM-DEMO-C-001"] == [
             Finding(component_id=spdx_id, component_name=name)
             for name, spdx_id in missing
         ]
@@ -132,7 +132,7 @@ def test_rule_result(
         assert required == (listed if provision == "requirement" else [])
         assert advisory == (listed if provision == "recommendation" else [])
     else:
-        assert findings["SBOM-DEMO-C-001"] == (
+        assert findings["CUSTOM-DEMO-C-001"] == (
             [] if passes else [Finding(component_id="document")]
         )
 
@@ -277,27 +277,27 @@ NO_CATEGORY = SpecRule(number=1, slug="demo-a", spec_category="x")
     [
         ("", "No compliance standard given"),
         ("unknown", "Unknown compliance standard: 'unknown'"),
-        (_spec(_rule("cryptographic_hash")), "'demo', rule SBOM-DEMO-C-001: Cannot"),
-        (_spec(_rule("primary_component")), "'demo', rule SBOM-DEMO-C-001: Cannot"),
-        (_spec(NO_PROBE), "'demo', rule SBOM-DEMO-C-001: active rule has no probe"),
-        (_spec(UNKNOWN_PROBE), "'demo', rule SBOM-DEMO-C-001: Probe 'nope' not"),
+        (_spec(_rule("cryptographic_hash")), "'demo', rule CUSTOM-DEMO-C-001: Cannot"),
+        (_spec(_rule("primary_component")), "'demo', rule CUSTOM-DEMO-C-001: Cannot"),
+        (_spec(NO_PROBE), "'demo', rule CUSTOM-DEMO-C-001: active rule has no probe"),
+        (_spec(UNKNOWN_PROBE), "'demo', rule CUSTOM-DEMO-C-001: Probe 'nope' not"),
         (
             _spec(BAD_PARAMS),
-            "'demo', rule SBOM-DEMO-C-001: probe 'require_document_attribute' "
+            "'demo', rule CUSTOM-DEMO-C-001: probe 'require_document_attribute' "
             r"does not take the parameters \['nope'\]",
         ),
         (_spec(NO_CATEGORY), "'demo': Spec 'demo' has no category 'x'"),
         (
             _spec(_rule("supplier"), _rule("name")),
-            "'demo': duplicate rule ids: SBOM-DEMO-C-001",
+            "'demo': duplicate rule ids: CUSTOM-DEMO-C-001",
         ),
         (
             _spec(replace(_rule("name"), aggregation="any-of")),
-            "'demo', rule SBOM-DEMO-C-001: a rule with an aggregation needs a",
+            "'demo', rule CUSTOM-DEMO-C-001: a rule with an aggregation needs a",
         ),
         (
             _spec(replace(_rule("name"), parent="demo-missing", sub=1)),
-            "'demo', rule SBOM-DEMO-C-001.1: parent 'demo-missing' must be",
+            "'demo', rule CUSTOM-DEMO-C-001.1: parent 'demo-missing' must be",
         ),
     ],
 )
@@ -310,8 +310,8 @@ def test_unusable_spec(compliance: str | Spec, message: str) -> None:
 @pytest.mark.parametrize(
     ("error", "raised", "message"),
     [
-        (ValueError(), ValueError, "'demo', rule SBOM-DEMO-C-001: $"),
-        (ValueError("bad"), ValueError, "'demo', rule SBOM-DEMO-C-001: bad$"),
+        (ValueError(), ValueError, "'demo', rule CUSTOM-DEMO-C-001: $"),
+        (ValueError("bad"), ValueError, "'demo', rule CUSTOM-DEMO-C-001: bad$"),
         (TypeError("bug"), TypeError, "^bug$"),
     ],
 )
@@ -514,7 +514,7 @@ def test_required_kind(
     spec = replace(_spec(*rules), sbom_specs=("spdx3",))
     spec = replace(spec, required_kinds=required_kinds)
     checker = _check(SPDX3, spec)
-    result = checker.rule_results()["SBOM-DEMO-C-001"]
+    result = checker.rule_results()["CUSTOM-DEMO-C-001"]
     assert (result.outcome, [f.note for f in result.findings]) == (outcome, notes)
     assert checker.compliant is compliant
 
@@ -527,7 +527,7 @@ _UNCHECKED = (
     replace(_NOT_CHECKED_RULE, number=3, slug="demo-c"),
 )
 _ADVICE = "Advisory: Not mandatory."
-_LISTED = f"{_ADVICE} Not checked (2 of 3 rules): thing, SBOM-DEMO-C-003."
+_LISTED = f"{_ADVICE} Not checked (2 of 3 rules): thing, CUSTOM-DEMO-C-003."
 _ISSUES = "The following conformance issues were found:"
 _ADVISORIES = "The following advisories apply to this result:"
 
@@ -670,7 +670,7 @@ def test_roll_up_outcome(
     aggregations: tuple[Aggregation, Aggregation] = ("any-of", "all-of")
     for aggregation, expected in zip(aggregations, (any_of, all_of)):
         checker = _check(SPDX3, _composite(aggregation, *probes))
-        result = checker.rule_results()["SBOM-DEMO-C-001"]
+        result = checker.rule_results()["CUSTOM-DEMO-C-001"]
         if isinstance(expected, str):
             assert (result.outcome, result.findings) == (expected, ())
         else:
@@ -726,9 +726,9 @@ def test_sub_rule_reports(
         {k: v for k, v in result.items() if k not in ("outcome", "findings")}
         for result in checker.output_json()["ruleResults"]
     ] == [
-        {"id": "SBOM-DEMO-C-001", "aggregation": spec.rules[0].aggregation},
+        {"id": "CUSTOM-DEMO-C-001", "aggregation": spec.rules[0].aggregation},
         *(
-            {"id": f"SBOM-DEMO-C-001.{i}", "parent": "SBOM-DEMO-C-001"}
+            {"id": f"CUSTOM-DEMO-C-001.{i}", "parent": "CUSTOM-DEMO-C-001"}
             for i in range(1, len(spec.rules))
         ),
     ]
