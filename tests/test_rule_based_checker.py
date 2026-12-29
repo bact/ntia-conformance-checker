@@ -116,10 +116,10 @@ def test_rule_result(
     assert checker.compliant is compliant
 
     findings = checker.rule_findings()
-    assert list(findings) == ["SBOM-DEMO-C-001"]
+    assert list(findings) == ["CUSTOM-DEMO-C-001"]
     if element_id == "supplier":
         missing = checker.components_without_suppliers
-        assert findings["SBOM-DEMO-C-001"] == [
+        assert findings["CUSTOM-DEMO-C-001"] == [
             Finding(component_id=spdx_id, component_name=name)
             for name, spdx_id in missing
         ]
@@ -131,7 +131,7 @@ def test_rule_result(
             listed if provision == "recommendation" else []
         )
     else:
-        assert findings["SBOM-DEMO-C-001"] == (
+        assert findings["CUSTOM-DEMO-C-001"] == (
             [] if passes else [Finding(component_id="document")]
         )
 
@@ -276,19 +276,19 @@ NO_CATEGORY = SpecRule(number=1, slug="demo-a", spec_category="x")
     [
         ("", "No compliance standard given"),
         ("unknown", "Unknown compliance standard: 'unknown'"),
-        (_spec(_rule("cryptographic_hash")), "'demo', rule SBOM-DEMO-C-001: Cannot"),
-        (_spec(_rule("primary_component")), "'demo', rule SBOM-DEMO-C-001: Cannot"),
-        (_spec(NO_PROBE), "'demo', rule SBOM-DEMO-C-001: active rule has no probe"),
-        (_spec(UNKNOWN_PROBE), "'demo', rule SBOM-DEMO-C-001: Probe 'nope' not"),
+        (_spec(_rule("cryptographic_hash")), "'demo', rule CUSTOM-DEMO-C-001: Cannot"),
+        (_spec(_rule("primary_component")), "'demo', rule CUSTOM-DEMO-C-001: Cannot"),
+        (_spec(NO_PROBE), "'demo', rule CUSTOM-DEMO-C-001: active rule has no probe"),
+        (_spec(UNKNOWN_PROBE), "'demo', rule CUSTOM-DEMO-C-001: Probe 'nope' not"),
         (
             _spec(BAD_PARAMS),
-            "'demo', rule SBOM-DEMO-C-001: probe 'require_document_attribute' "
+            "'demo', rule CUSTOM-DEMO-C-001: probe 'require_document_attribute' "
             r"does not take the parameters \['nope'\]",
         ),
         (_spec(NO_CATEGORY), "'demo': Spec 'demo' has no category 'x'"),
         (
             _spec(_rule("supplier"), _rule("name")),
-            "'demo': duplicate rule ids: SBOM-DEMO-C-001",
+            "'demo': duplicate rule ids: CUSTOM-DEMO-C-001",
         ),
     ],
 )
@@ -301,8 +301,8 @@ def test_unusable_spec(compliance: str | Spec, message: str) -> None:
 @pytest.mark.parametrize(
     ("error", "raised", "message"),
     [
-        (ValueError(), ValueError, "'demo', rule SBOM-DEMO-C-001: $"),
-        (ValueError("bad"), ValueError, "'demo', rule SBOM-DEMO-C-001: bad$"),
+        (ValueError(), ValueError, "'demo', rule CUSTOM-DEMO-C-001: $"),
+        (ValueError("bad"), ValueError, "'demo', rule CUSTOM-DEMO-C-001: bad$"),
         (TypeError("bug"), TypeError, "^bug$"),
     ],
 )
@@ -755,7 +755,7 @@ _UNCHECKED = (
     replace(_NOT_CHECKED_RULE, number=3, slug="demo-c"),
 )
 _ADVICE = "Advisory: Not mandatory."
-_LISTED = f"{_ADVICE} Not checked (2 of 3 rules): thing, SBOM-DEMO-C-003."
+_LISTED = f"{_ADVICE} Not checked (2 of 3 rules): thing, CUSTOM-DEMO-C-003."
 _ISSUES = "The following conformance issues were found:"
 _ADVISORIES = "The following advisories apply to this result:"
 
