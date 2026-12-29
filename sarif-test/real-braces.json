@@ -1,9 +1,4 @@
 {
-
-
-
-
-
   "SPDXID" : "SPDXRef-DOCUMENT",
   "spdxVersion" : "SPDX-2.3",
   "creationInfo" : {
@@ -105,7 +100,7 @@
     "licenseConcluded" : "(LGPL-2.0-only OR LicenseRef-3)",
     "licenseDeclared" : "(LGPL-2.0-only AND LicenseRef-3)",
     "licenseInfoFromFiles" : [ "GPL-2.0-only", "LicenseRef-2", "LicenseRef-1" ],
-    "name" : "glibc",
+    "name" : "a{0}b [x](http://example.org)",
     "originator" : "NOASSERTION",
     "packageFileName" : "glibc-2.11.1.tar.gz",
     "packageVerificationCode" : {
@@ -131,7 +126,6 @@
     "filesAnalyzed" : false,
     "homepage" : "http://www.openjena.org/",
     "name" : "Jena",
-    "supplier" : "Organization: Test",
     "versionInfo" : "3.12.0"
   }, {
     "SPDXID" : "SPDXRef-Saxon",

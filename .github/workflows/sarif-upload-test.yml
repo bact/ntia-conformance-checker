@@ -20,36 +20,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: none, sbom: track-none.json, args: "-c ntia" }
-          - { variant: fp, sbom: track-fp.json, args: "-c ntia" }
-          - { variant: lines, sbom: track-lines.json, args: "-c ntia" }
-          - { variant: lines-fp, sbom: track-lines-fp.json, args: "-c ntia" }
-          - { variant: lines-ownkey, sbom: track-lines-ownkey.json, args: "-c ntia" }
+          - { name: lines, args: "-c ntia" }
+          - { name: min, args: "-c ntia" }
+          - { name: break, args: "-c ntia" }
+          - { name: ok, args: "-c ntia" }
+          - { name: braces, args: "-c ntia" }
+          - { name: bsi, args: "-c bsi -s spdx3" }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.13"
       - run: pip install -q .
         env:
           SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.1"
-      - name: Check the SBOM
-        id: check
-        env:
-          VARIANT: ${{ matrix.variant }}
-          SBOM: ${{ matrix.sbom }}
-          ARGS: ${{ matrix.args }}
-        run: |
-          path="sarif-test/$SBOM"
-          if [ "$VARIANT" = outside ]; then cp "$path" /tmp/sbom.json; path=/tmp/sbom.json; fi
-          if [ "$VARIANT" = uncommitted ]; then mkdir -p dist; cp "$path" dist/sbom.json; path=dist/sbom.json; fi
-          code=0; sbomcheck $ARGS -r sarif -o report.sarif "$path" || code=$?
-          echo "exit code: $code"
-          python sarif-test/variant.py report.sarif "$path" "$VARIANT"
-      - name: Upload
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+      - run: sbomcheck sarif-test/real-${{ matrix.name }}.json ${{ matrix.args }} --output sarif --output-file out.sarif
+      - uses: github/codeql-action/upload-sarif@v4
+        if: ${{ !cancelled() && hashFiles('out.sarif') != '' }}
         with:
-          sarif_file: report.sarif
-          category: ${{ matrix.variant }}
+          sarif_file: out.sarif
+          category: real-${{ matrix.name }}

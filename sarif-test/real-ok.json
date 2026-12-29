@@ -1,9 +1,4 @@
 {
-
-
-
-
-
   "SPDXID" : "SPDXRef-DOCUMENT",
   "spdxVersion" : "SPDX-2.3",
   "creationInfo" : {
@@ -117,39 +112,9 @@
     "releaseDate" : "2012-01-29T18:30:22Z",
     "sourceInfo" : "uses glibc-2_11-branch from git://sourceware.org/git/glibc.git.",
     "summary" : "GNU C library.",
-    "supplier" : "NOASSERTION",
+    "supplier" : "Organization: ExampleCodeInspect (contact@example.com)",
     "validUntilDate" : "2014-01-29T18:30:22Z",
     "versionInfo" : "2.11.1"
-  }, {
-    "SPDXID" : "SPDXRef-fromDoap-0",
-    "downloadLocation" : "https://search.maven.org/remotecontent?filepath=org/apache/jena/apache-jena/3.12.0/apache-jena-3.12.0.tar.gz",
-    "externalRefs" : [ {
-      "referenceCategory" : "PACKAGE-MANAGER",
-      "referenceLocator" : "pkg:maven/org.apache.jena/apache-jena@3.12.0",
-      "referenceType" : "purl"
-    } ],
-    "filesAnalyzed" : false,
-    "homepage" : "http://www.openjena.org/",
-    "name" : "Jena",
-    "supplier" : "Organization: Test",
-    "versionInfo" : "3.12.0"
-  }, {
-    "SPDXID" : "SPDXRef-Saxon",
-    "checksums" : [ {
-      "algorithm" : "SHA1",
-      "checksumValue" : "85ed0817af83a24ad8da68c2b5094de69833983c"
-    } ],
-    "copyrightText" : "Copyright Saxonica Ltd",
-    "description" : "The Saxon package is a collection of tools for processing XML documents.",
-    "downloadLocation" : "https://sourceforge.net/projects/saxon/files/Saxon-B/8.8.0.7/saxonb8-8-0-7j.zip/download",
-    "filesAnalyzed" : false,
-    "homepage" : "http://saxon.sourceforge.net/",
-    "licenseComments" : "Other versions available for a commercial license",
-    "licenseConcluded" : "MPL-1.0",
-    "licenseDeclared" : "MPL-1.0",
-    "name" : "Saxon",
-    "packageFileName" : "saxonB-8.8.zip",
-    "versionInfo" : "8.8"
   } ],
   "files" : [ {
     "SPDXID" : "SPDXRef-DoapSource",
@@ -263,10 +228,6 @@
     "relationshipType" : "COPY_OF",
     "relatedSpdxElement" : "DocumentRef-spdx-tool-1.2:SPDXRef-ToolsElement"
   }, {
-    "spdxElementId" : "SPDXRef-Package",
-    "relationshipType" : "DYNAMIC_LINK",
-    "relatedSpdxElement" : "SPDXRef-Saxon"
-  }, {
     "spdxElementId" : "SPDXRef-CommonsLangSrc",
     "relationshipType" : "GENERATED_FROM",
     "relatedSpdxElement" : "NOASSERTION"
@@ -274,13 +235,5 @@
     "spdxElementId" : "SPDXRef-JenaLib",
     "relationshipType" : "CONTAINS",
     "relatedSpdxElement" : "SPDXRef-Package"
-  }, {
-    "spdxElementId" : "SPDXRef-Specification",
-    "relationshipType" : "SPECIFICATION_FOR",
-    "relatedSpdxElement" : "SPDXRef-fromDoap-0"
-  }, {
-    "spdxElementId" : "SPDXRef-File",
-    "relationshipType" : "GENERATED_FROM",
-    "relatedSpdxElement" : "SPDXRef-fromDoap-0"
   } ]
 }
