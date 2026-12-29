@@ -20,12 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: lines, args: "-c ntia" }
-          - { name: min, args: "-c ntia" }
-          - { name: break, args: "-c ntia" }
-          - { name: ok, args: "-c ntia" }
-          - { name: braces, args: "-c ntia" }
-          - { name: bsi, args: "-c bsi -s spdx3" }
+          - { name: near, args: "-c fsct3" }
+          - { name: nearkey, args: "-c fsct3" }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -34,6 +30,8 @@ jobs:
         env:
           SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.1"
       - run: sbomcheck sarif-test/real-${{ matrix.name }}.json ${{ matrix.args }} --output sarif --output-file out.sarif
+      - if: ${{ !cancelled() && matrix.name == 'nearkey' }}
+        run: python3 sarif-test/addkey.py
       - uses: github/codeql-action/upload-sarif@v4
         if: ${{ !cancelled() && hashFiles('out.sarif') != '' }}
         with:
