@@ -1,0 +1,60 @@
+name: sarif-upload-test
+on:
+  push:
+    branches: [ "sarif-upload-test" ]
+  pull_request:
+    branches: [ "sarif-upload-test" ]
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    if: github.repository == 'bact/ntia-conformance-checker'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: asis, sbom: ntia.json, args: "-c ntia" }
+          - { variant: line1, sbom: ntia.json, args: "-c ntia" }
+          - { variant: line1-fp, sbom: ntia.json, args: "-c ntia" }
+          - { variant: lines, sbom: ntia.json, args: "-c ntia" }
+          - { variant: lines-fp, sbom: ntia.json, args: "-c ntia" }
+          - { variant: asis-fp, sbom: ntia.json, args: "-c ntia" }
+          - { variant: outside, sbom: ntia.json, args: "-c ntia" }
+          - { variant: uncommitted, sbom: ntia.json, args: "-c ntia" }
+          - { variant: bsi, sbom: bsi.json, args: "-c bsi -s spdx3" }
+          - { variant: broken, sbom: broken.json, args: "-c ntia" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -q .
+        env:
+          SETUPTOOLS_SCM_PRETEND_VERSION: "0.0.1"
+      - name: Check the SBOM
+        id: check
+        env:
+          VARIANT: ${{ matrix.variant }}
+          SBOM: ${{ matrix.sbom }}
+          ARGS: ${{ matrix.args }}
+        run: |
+          path="sarif-test/$SBOM"
+          if [ "$VARIANT" = outside ]; then cp "$path" /tmp/sbom.json; path=/tmp/sbom.json; fi
+          if [ "$VARIANT" = uncommitted ]; then mkdir -p dist; cp "$path" dist/sbom.json; path=dist/sbom.json; fi
+          code=0; sbomcheck $ARGS -r sarif -o report.sarif "$path" || code=$?
+          echo "exit code: $code"
+          python sarif-test/variant.py report.sarif "$path" "$VARIANT"
+      - name: Upload
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
+        with:
+          sarif_file: report.sarif
+          category: ${{ matrix.variant }}
