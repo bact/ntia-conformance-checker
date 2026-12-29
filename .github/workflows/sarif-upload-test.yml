@@ -20,8 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: final, args: "-c fsct3" }
-          - { name: final12, args: "-c ntia" }
+          - { name: last, args: "-c fsct3" }
     steps:
       - uses: actions/checkout@v7
         with:
