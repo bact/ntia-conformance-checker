@@ -128,7 +128,7 @@
     } ],
     "filesAnalyzed" : false,
     "homepage" : "http://www.openjena.org/",
-    "name" : "Jena", "supplier": "Organization: Test",
+    "name" : "Jena",
     "versionInfo" : "3.12.0"
   }, {
     "SPDXID" : "SPDXRef-Saxon",
