@@ -1,4 +1,7 @@
 {
+
+
+
   "SPDXID" : "SPDXRef-DOCUMENT",
   "spdxVersion" : "SPDX-2.3",
   "creationInfo" : {
@@ -125,7 +128,7 @@
     } ],
     "filesAnalyzed" : false,
     "homepage" : "http://www.openjena.org/",
-    "name" : "Jena",
+    "name" : "Jena", "supplier": "Organization: Test",
     "versionInfo" : "3.12.0"
   }, {
     "SPDXID" : "SPDXRef-Saxon",
