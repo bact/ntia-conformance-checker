@@ -31,7 +31,7 @@ AI = DATA / "graph_connectivity/ai_training_dataset/ai_training_dataset_spdx3.js
 SPDX2 = DATA / "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
 BASE = "https://example.com/"
 CORE = "https://spdx.org/rdf/3.0.1/terms/Core/"
-RULE_ID = "SBOM-DEMO-C-001"
+RULE_ID = "CUSTOM-DEMO-C-001"
 
 Edit = Callable[[list[dict[str, Any]]], None]
 
@@ -558,7 +558,7 @@ def test_reports_tell_advisory_from_required_information(
     assert {
         (result["kind"], result["level"])
         for result in results
-        if result["ruleId"].startswith("SBOM-DEMO")
+        if result["ruleId"].startswith("CUSTOM-DEMO")
     } == {sarif}
 
 
