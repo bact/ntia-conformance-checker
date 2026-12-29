@@ -20,16 +20,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: asis, sbom: ntia.json, args: "-c ntia" }
-          - { variant: line1, sbom: ntia.json, args: "-c ntia" }
-          - { variant: line1-fp, sbom: ntia.json, args: "-c ntia" }
-          - { variant: lines, sbom: ntia.json, args: "-c ntia" }
-          - { variant: lines-fp, sbom: ntia.json, args: "-c ntia" }
-          - { variant: asis-fp, sbom: ntia.json, args: "-c ntia" }
-          - { variant: outside, sbom: ntia.json, args: "-c ntia" }
-          - { variant: uncommitted, sbom: ntia.json, args: "-c ntia" }
-          - { variant: bsi, sbom: bsi.json, args: "-c bsi -s spdx3" }
-          - { variant: broken, sbom: broken.json, args: "-c ntia" }
+          - { variant: none, sbom: track-none.json, args: "-c ntia" }
+          - { variant: fp, sbom: track-fp.json, args: "-c ntia" }
+          - { variant: lines, sbom: track-lines.json, args: "-c ntia" }
+          - { variant: lines-fp, sbom: track-lines-fp.json, args: "-c ntia" }
+          - { variant: lines-ownkey, sbom: track-lines-ownkey.json, args: "-c ntia" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

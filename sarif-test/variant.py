@@ -14,6 +14,7 @@ with open(sbom_path, encoding="utf-8") as stream:
     lines = stream.read().splitlines()
 run = log["runs"][0]
 run["tool"]["driver"]["name"] = f"sbomcheck-{variant}"  # Keep variants apart.
+run["results"] = [r for r in run["results"] if r["kind"] == "fail"]
 for result in run["results"]:
     place = result["locations"][0]
     element = place.get("logicalLocations", [{}])[0].get("name", "")
@@ -26,6 +27,10 @@ for result in run["results"]:
         place["physicalLocation"]["region"] = {"startLine": 1}
     if variant.startswith("lines") and found:
         place["physicalLocation"]["region"] = {"startLine": found[0]}
+    if variant.endswith("ownkey"):
+        key = f"{result['ruleId']}|{element}".encode()
+        digest = hashlib.sha256(key).hexdigest()
+        result["partialFingerprints"] = {"ruleAndElement/v1": digest}
     if variant.endswith("fp"):
         key = f"{result['ruleId']}|{element}".encode()
         digest = hashlib.sha256(key).hexdigest()[:16]
