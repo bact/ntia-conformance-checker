@@ -527,6 +527,61 @@ def test_location_on_another_drive(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _location(_run(_check(SPDX2, "ntia"))) == (Path(SPDX2).name, "SBOMDIR")
 
 
+@pytest.mark.parametrize("cwd", ["top", "other"])
+@pytest.mark.parametrize(
+    "folder_name", ["it's a#b", pytest.param("it's \\ b", marks=POSIX_ONLY)]
+)
+@pytest.mark.parametrize("suffix", ["txt", "yaml", "rdf"])
+def test_no_absolute_path_in_messages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cwd: str,
+    folder_name: str,
+    suffix: str,
+) -> None:
+    """An error names the file as its location does, however it is given."""
+    folder = tmp_path / "top" / folder_name
+    folder.mkdir(parents=True)
+    (tmp_path / "other").mkdir()
+    sbom = folder / f"a.{suffix}"
+    sbom.write_text("{", encoding="utf-8")
+    link = tmp_path / "top" / "link"
+    link.symlink_to(folder)
+    monkeypatch.chdir(tmp_path / cwd)
+    for given in (sbom, link / sbom.name, folder / ".." / folder_name / sbom.name):
+        checker = SbomChecker(str(given), compliance="ntia")
+        assert str(given) in checker.parsing_errors[0]
+        checker.parsing_errors.append(f"No {str(given)!r} or {sbom.resolve()}.")
+        checker.parsing_errors.append(checker.parsing_errors[-1])
+        run = _run(checker)
+        path = unquote(_location(run)[0])
+        assert path == (f"{folder_name}/{sbom.name}" if cwd == "top" else sbom.name)
+        notifications = run["invocations"][0]["toolExecutionNotifications"]
+        texts = [entry["message"]["text"] for entry in notifications]
+        assert len(texts) == 2
+        assert path in texts[0]
+        quote = repr(str(given))[0]
+        assert texts[1] == f"No {quote}{path}{quote} or {path}."
+        assert json.dumps(str(tmp_path))[1:-1] not in json.dumps(run)
+
+
+def test_other_paths_in_messages_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an absolute path of the SBOM that stands alone is replaced."""
+    monkeypatch.chdir(tmp_path)
+    sbom = tmp_path / "sbom.json"
+    shutil.copy(DATA / SPDX2, sbom)
+    checker = SbomChecker(str(sbom), compliance="ntia")
+    text = f"See http://x.org{sbom}, {sbom}/part, ./sbom.json and /o/sbom.json."
+    checker.conformance_messages.append(ValidationMessage(text, ValidationContext()))
+    checker.validation_messages.append(
+        ValidationMessage(f"Wrong namespace: {sbom}", ValidationContext())
+    )
+    texts = {r["message"]["text"] for r in _run(checker)["results"]}
+    assert {text, "Wrong namespace: sbom.json"} <= texts
+
+
 @POSIX_ONLY
 def test_no_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a working directory the SBOM is located by its file name."""
@@ -536,7 +591,11 @@ def test_no_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.chdir(gone)
     gone.rmdir()
     checker.file = "sub/sbom.json"
-    location = _run(checker)["artifacts"][0]["location"]
+    message = ValidationMessage("Wrong (a) b.", ValidationContext())
+    checker.validation_messages.append(message)
+    run = _run(checker)
+    assert [r["message"]["text"] for r in run["results"]] == ["Wrong (a) b."]
+    location = run["artifacts"][0]["location"]
     assert location == {"uri": "sbom.json", "uriBaseId": "SBOMDIR"}
 
 

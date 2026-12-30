@@ -142,10 +142,12 @@ class _SbomFile(NamedTuple):
     Attributes:
         path: The path to show, with ``/`` separators; empty if no file.
         base_id: The URI base id that the path is relative to.
+        absolute: Matches an absolute path of the file in a text.
     """
 
     path: str
     base_id: str
+    absolute: re.Pattern[str]
 
     @property
     def location(self) -> dict[str, Any]:
@@ -170,6 +172,18 @@ class _SbomFile(NamedTuple):
         """
         text = _BASE_DESCRIPTIONS[self.base_id]
         return {self.base_id: {"description": _message(text)}}
+
+    def hide_absolute(self, text: str) -> str:
+        """
+        Show the path of the file in a text as its location does.
+
+        Args:
+            text: A message, such as a parser error.
+
+        Returns:
+            str: The text, with each absolute path of the file replaced.
+        """
+        return self.absolute.sub(lambda _: self.path, text) if self.path else text
 
 
 def _path_from_working_directory(file: str) -> str | None:
@@ -217,15 +231,25 @@ def _sbom_file(file: str) -> _SbomFile:
             segments, which a consumer should reject (§3.10.2); this is
             logged as a warning.
     """
+    paths = {file} if os.path.isabs(file) else set()
+    try:
+        paths |= {os.path.abspath(file), os.path.realpath(file)}
+    except (OSError, ValueError):  # No working directory, or not a valid path.
+        pass
+    paths |= {repr(path)[1:-1] for path in paths}  # As in error messages.
+    # Not a part of a longer path or address.
+    names = "|".join(map(re.escape, sorted(paths, key=lambda p: (-len(p), p))))
+    names = names or r"(?!)"  # Without a path, match nothing.
+    pattern = re.compile(rf"(?<![\w./\\-])(?:{names})(?![\w/\\-])")
     path = _path_from_working_directory(file) if file else ""
     if path is not None:
-        return _SbomFile(path.replace(os.sep, "/"), _SOURCE_ROOT)
+        return _SbomFile(path.replace(os.sep, "/"), _SOURCE_ROOT, pattern)
     logging.warning(
         "The SBOM is outside the working directory, so the SARIF log locates it "
         "by file name only."
     )
     name = os.path.basename(os.path.normpath(file))
-    return _SbomFile(name, _SBOM_DIR)
+    return _SbomFile(name, _SBOM_DIR, pattern)
 
 
 def _artifact(sbom_file: _SbomFile) -> dict[str, Any]:
@@ -354,7 +378,7 @@ def _document_results(
             "ruleId": rule_id,
             "kind": "fail",
             "level": _document_level(rule_id, text),
-            "message": _message(text),
+            "message": _message(sbom_file.hide_absolute(text)),
             "locations": _locations(sbom_file, element_id, kind),
         }
         for rule_id, text, element_id, kind in sorted(_document_problems(checker))
@@ -545,7 +569,7 @@ def _rule_results(
                 "ruleId": result.rule_id,
                 "kind": "fail",
                 "level": level,
-                "message": _message(finding.note or text),
+                "message": _message(sbom_file.hide_absolute(finding.note or text)),
                 "locations": _locations(sbom_file, element, "package", name),
             }
         )
@@ -607,12 +631,13 @@ def _driver() -> dict[str, Any]:
     }
 
 
-def _invocation(checker: BaseChecker) -> dict[str, Any]:
+def _invocation(checker: BaseChecker, sbom_file: _SbomFile) -> dict[str, Any]:
     """
     Describe the run of the tool (§3.20 "invocation object").
 
     Args:
         checker: The checker.
+        sbom_file: How the log refers to the SBOM file.
 
     Returns:
         dict[str, Any]: The invocation. It is not successful if the SBOM was
@@ -634,7 +659,7 @@ def _invocation(checker: BaseChecker) -> dict[str, Any]:
                 "level": "error",
                 "message": _message(error),
             }
-            for error in dict.fromkeys(errors)
+            for error in dict.fromkeys(map(sbom_file.hide_absolute, errors))
         ],
     }
     remarks = [
@@ -712,6 +737,12 @@ def report_sarif(
     """
     Build a SARIF 2.1.0 log (§3.13 "sarifLog object").
 
+    The same SBOM at the same path under the working directory gives the same
+    log, apart from text of the SBOM parsers: an error message can have the
+    relative path of the file as given, or the address of an object, and an
+    element ID can have the directory of an SPDX 2 RDF/XML file. The log has no
+    other absolute path of the file, unless it is part of an address.
+
     Args:
         checker: The checker with results to report.
         spec: The standard that the checker evaluates, if it is rule-based.
@@ -733,7 +764,7 @@ def report_sarif(
     }
     run: dict[str, Any] = {
         "tool": {"driver": driver},
-        "invocations": [_invocation(checker)],
+        "invocations": [_invocation(checker, sbom_file)],
         "columnKind": "unicodeCodePoints",
         "results": results,
         "properties": properties,
