@@ -18,7 +18,9 @@ and GitLab, do not read ``kind``, so they would show a rule that passed as a
 problem. ``run.properties`` has the outcome of every rule.
 
 * If the SBOM cannot be parsed, the run failed: each error is a notification
-  (§3.58.6 "level property"). There is no result. A checker with rules gives
+  (§3.58.6 "level property"). The SBOM also has a problem, so there is one
+  result, and no other (§3.58.1 "General"); without it, GitHub code scanning
+  takes every earlier problem of the SBOM for solved. A checker with rules gives
   the outcome ``missing`` for each rule that it would check.
 * Any other problem concerns the SBOM only, so it is a result.
 """
@@ -56,6 +58,8 @@ _PARSING_ERROR = "spdx.parsing-error"
 _MATURITY_LEVEL = "sbomcheck.maturity-level"
 _VALIDATION_MESSAGE = "spdx.validation-message"
 _CONFORMANCE_MESSAGE = "spdx.conformance-message"
+_NOT_CONFORMANT = "spdx.not-conformant"
+_UNREADABLE = "spdx.unreadable-sbom"
 
 # URI base ids (§3.4.4 "uriBaseId property") and what they stand for: the first
 # for an SBOM file under the working directory, the second for any other.
@@ -92,7 +96,19 @@ _DOCUMENT_RULES: dict[str, tuple[str, str, str, str]] = {
         "SpdxConformanceMessage",
         "warning",
         "The compliance check has a remark on the SBOM or on the check itself.",
-        "Read the message.",
+        "Read the message. If the SBOM does not conform, another result says so.",
+    ),
+    _NOT_CONFORMANT: (
+        "SpdxNotConformant",
+        "error",
+        "An SBOM must conform to the compliance standard.",
+        "Read the other results and messages for the reason.",
+    ),
+    _UNREADABLE: (
+        "SpdxUnreadableSbom",
+        "error",
+        "An SBOM must be readable, or nothing in it can be checked.",
+        "Correct the file, or choose the SBOM specification that it uses.",
     ),
 }
 
@@ -397,6 +413,40 @@ def _document_results(
     ]
 
 
+def _add_failure(
+    run: dict[str, Any], checker: BaseChecker, sbom_file: _SbomFile
+) -> None:
+    """
+    Add an error to a run that has none although the SBOM does not conform.
+
+    Without it, a tool that reads only the results would take the SBOM for a
+    conformant one.
+
+    Args:
+        run: The run, with all other results.
+        checker: The checker with results to report.
+        sbom_file: How the log refers to the SBOM file.
+    """
+    if checker.compliant or any(r["level"] == "error" for r in run["results"]):
+        return
+    rule_id = _NOT_CONFORMANT
+    text = f"The SBOM does not conform to '{checker.compliance_standard}'."
+    if not checker.doc:
+        rule_id = _UNREADABLE
+        text = "The SBOM cannot be read, so nothing in it was checked."
+        if checker.parsing_errors:
+            text += f" {sbom_file.hide_absolute(checker.parsing_errors[0])}"
+    run["results"].append(
+        {
+            "ruleId": rule_id,
+            "kind": "fail",
+            "level": "error",
+            "message": _message(text),
+            "locations": _locations(sbom_file),
+        }
+    )
+
+
 # ---- Rules and taxonomy ---------------------------------------------------
 
 
@@ -595,7 +645,8 @@ def _index_and_fingerprint(run: dict[str, Any]) -> None:
     Each gets the index of its rule, and the partial fingerprint that GitHub code
     scanning reads (§3.27.17 "partialFingerprints property"). It is a hash of the
     file, the rule and the element, and for a problem in the document also the
-    message, as an element can have several.
+    message, as an element can have several; but not for an SBOM that cannot be
+    read, which has one result, whatever the error.
 
     GitHub would hash the text at the line of the result instead. That changes
     with any edit of the next few fields, which would reset the other alerts of
@@ -613,7 +664,7 @@ def _index_and_fingerprint(run: dict[str, Any]) -> None:
         artifact = place.get("physicalLocation", {}).get("artifactLocation", {})
         element = place.get("logicalLocations", [{}])[0].get("name", "")
         parts = [artifact.get("uri", ""), rule_id, element]
-        if rule_id in _DOCUMENT_RULES:
+        if rule_id in _DOCUMENT_RULES and rule_id != _UNREADABLE:
             parts.append(result["message"]["text"])
         text = json.dumps(parts)  # Any text, with lone surrogates escaped.
         digest = hashlib.sha256(text.encode("ascii")).hexdigest()[:16]
@@ -813,6 +864,7 @@ def report_sarif(
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
         _add_rules(run, checker, spec, outcomes, sbom_file)
+    _add_failure(run, checker, sbom_file)
     _index_and_fingerprint(run)
     _warn_of_link_syntax(run)
     return {"version": _SARIF_VERSION, "$schema": _SARIF_SCHEMA, "runs": [run]}

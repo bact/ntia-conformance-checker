@@ -80,6 +80,11 @@ def _run(checker: BaseChecker) -> dict[str, Any]:
     ]
     assert len(set(prints)) == len(prints)
     assert run["properties"]["conformant"] is checker.compliant
+    if checker.compliant:
+        failures = {"spdx.not-conformant", "spdx.unreadable-sbom"}
+        assert not failures & {result["ruleId"] for result in run["results"]}
+    else:
+        assert "error" in {result["level"] for result in run["results"]}
     return run
 
 
@@ -369,6 +374,18 @@ def test_fingerprint_of_other_problems(tmp_path: Path, solved: str) -> None:
     assert prints[1] < prints[0]
 
 
+def test_fingerprint_of_unreadable_sbom(tmp_path: Path) -> None:
+    """It does not depend on the error."""
+    sbom = tmp_path / "sbom.json"
+    messages, prints = set(), set()
+    for text in ("{", "["):
+        sbom.write_text(text, encoding="utf-8")
+        (result,) = _run(SbomChecker(str(sbom), compliance="ntia"))["results"]
+        messages.add(result["message"]["text"])
+        prints.add(str(result["partialFingerprints"]))
+    assert (len(messages), len(prints)) == (2, 1)
+
+
 def test_maturity_level_without_rules() -> None:
     """A remark on the chosen level is no problem of the SBOM (§3.20.22)."""
     levels = tuple(SpecMaturity(level=n, id=f"m{n}", title="") for n in (0, 1))
@@ -384,6 +401,14 @@ def test_maturity_level_without_rules() -> None:
     descriptor = remark["descriptor"]
     notifications = run["tool"]["driver"]["notifications"]
     assert notifications[descriptor["index"]]["id"] == descriptor["id"]
+
+
+def test_failure_without_another_error() -> None:
+    """An SBOM that fails has an error, whatever the reason."""
+    spec = replace(get_spec("ntia"), sbom_specs=("spdx3",))
+    run = _run(RuleBasedChecker(str(DATA / SPDX2), compliance=spec))
+    errors = [r["ruleId"] for r in run["results"] if r["level"] == "error"]
+    assert errors == ["spdx.not-conformant"]
 
 
 @pytest.mark.parametrize("minified", [False, True])
@@ -419,7 +444,7 @@ def test_line_and_fingerprint(tmp_path: Path, minified: bool) -> None:
 @pytest.mark.parametrize("standard", ["ntia", "fsct3", "bsi"])
 @pytest.mark.parametrize("sbom_spec", ["spdx2", "spdx3"])
 def test_unparsable_file(tmp_path: Path, standard: str, sbom_spec: str) -> None:
-    """The run failed: there is an error notification, and no result."""
+    """The run failed: there is an error notification, and one result."""
     sbom = tmp_path / "sbom.json"
     sbom.write_text("{", encoding="utf-8")
     run = _run(SbomChecker(str(sbom), compliance=standard, sbom_spec=sbom_spec))
@@ -427,7 +452,10 @@ def test_unparsable_file(tmp_path: Path, standard: str, sbom_spec: str) -> None:
     assert invocation["executionSuccessful"] is False
     levels = {n["level"] for n in invocation["toolExecutionNotifications"]}
     assert levels == {"error"}
-    assert not run["results"]
+    (result,) = run["results"]
+    assert (result["ruleId"], result["level"]) == ("spdx.unreadable-sbom", "error")
+    error = invocation["toolExecutionNotifications"][0]["message"]["text"]
+    assert result["message"]["text"].endswith(f" {error}")
     assert "could not be read" not in str(invocation)
     outcomes = run["properties"].get("ruleOutcomes", {})
     assert ("missing" in outcomes.values()) == (standard != "bsi")
