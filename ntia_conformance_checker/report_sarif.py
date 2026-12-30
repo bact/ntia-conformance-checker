@@ -28,6 +28,7 @@ problem. ``run.properties`` has the outcome of every rule.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -293,20 +294,38 @@ def _sbom_file(file: str) -> _SbomFile:
     return _SbomFile(name, _SBOM_DIR, pattern, lines)
 
 
-def _artifact(sbom_file: _SbomFile) -> dict[str, Any]:
+def _artifact(
+    checker: BaseChecker, sbom_file: _SbomFile, embed_sbom: bool
+) -> dict[str, Any]:
     """
     Describe the SBOM file (§3.24 "artifact object").
 
     Args:
+        checker: The checker of the file.
         sbom_file: How the log refers to the file.
+        embed_sbom: Whether to include the contents of the file.
 
     Returns:
-        dict[str, Any]: The artifact.
+        dict[str, Any]: The artifact. The contents are left out, with a
+            warning, if the file cannot be read.
     """
-    return {
+    artifact: dict[str, Any] = {
         "location": sbom_file.location,
         "roles": ["analysisTarget"],
     }
+    if embed_sbom:
+        try:
+            with open(checker.file, "rb") as stream:
+                data = stream.read()
+        except (OSError, ValueError) as exc:
+            logging.warning("The SBOM is not embedded in the SARIF log: %s", exc)
+            return artifact
+        try:
+            artifact["contents"] = {"text": data.decode("utf-8")}
+        except UnicodeDecodeError:  # §3.3.3 "binary property"
+            encoded = base64.b64encode(data).decode("ascii")
+            artifact["contents"] = {"binary": encoded}
+    return artifact
 
 
 def _locations(
@@ -882,6 +901,7 @@ def report_sarif(
     spec: Spec | None = None,
     rule_results: Mapping[str, RuleResult] | None = None,
     unmet: Iterable[UnmetRequirement] = (),
+    embed_sbom: bool = False,
 ) -> dict[str, Any]:
     """
     Build a SARIF 2.1.0 log (§3.13 "sarifLog object").
@@ -897,6 +917,8 @@ def report_sarif(
         spec: The standard that the checker evaluates, if it is rule-based.
         rule_results: Rule id to its result, for every rule of ``spec``.
         unmet: What is missing, if there is no ``spec``.
+        embed_sbom: Whether to include the contents of the SBOM file
+            (§3.24.8 "contents property").
 
     Returns:
         dict[str, Any]: The log, with JSON types only.
@@ -920,7 +942,7 @@ def report_sarif(
         "properties": properties,
     }
     if checker.file:
-        run["artifacts"] = [_artifact(sbom_file)]
+        run["artifacts"] = [_artifact(checker, sbom_file, embed_sbom)]
         run["originalUriBaseIds"] = sbom_file.base_ids
     if checker.doc:
         results += _document_results(checker, sbom_file)

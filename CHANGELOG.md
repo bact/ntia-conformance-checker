@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning][semver].
 - `sbom_specs` in a rule file limits a standard to some SBOM specifications,
   e.g. `[spdx3]`; on others the rules that it checks are `not-applicable`, the
   SBOM is not conformant, and the report says why ([#535])
+- SARIF 2.1.0 report: `--output sarif`, or `sarif-sbom` to embed the SBOM file,
+  and `BaseChecker.output_sarif()`, for tools such as GitHub code scanning. Each
+  result is a problem, with a fingerprint and, if known, the line of the SBOM
+  element. `ntia` and `fsct3` also give their rules and the outcome of each
+  one. The SBOM is located by its path relative to the working directory, or by
+  its file name if it is outside
 - `check_limitation` of a rule in a rule file says what its check does not cover;
   the SARIF description of the rule has it. The dependency relationship rules of
   `ntia` and `fsct3` have one
@@ -78,7 +84,7 @@ and this project adheres to [Semantic Versioning][semver].
 - Rule slugs in `rules/ntia.yaml` and `rules/fsct3.yaml` follow the BOM
   vocabulary 0.9.0 (<https://w3id.org/bom/>): `<spec>-<term>-missing`,
   e.g. `fsct3-supplier-name-missing` is now `fsct3-component-supplier-missing`.
-  No report shows a slug yet ([#532])
+  The SARIF report names a rule by its slug, in PascalCase ([#532])
 - The FSCT3 compliance standard id is `fsct3`, the id of its rule spec:
   `--comply fsct3`, `SbomChecker(compliance="fsct3")`, and
   `complianceStandard` in the JSON report, which was `fsct3-min` ([#519])

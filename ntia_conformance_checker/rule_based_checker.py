@@ -199,15 +199,18 @@ class RuleBasedChecker(BaseChecker):
             ],
         }
 
-    def output_sarif(self) -> dict[str, Any]:
+    def output_sarif(self, embed_sbom: bool = False) -> dict[str, Any]:
         """
         Create a SARIF 2.1.0 log.
+
+        Args:
+            embed_sbom: Whether to include the contents of the SBOM file.
 
         Returns:
             dict[str, Any]: The log of :class:`BaseChecker`, plus the rules of
                 the spec, their categories, outcomes and results.
         """
-        return report_sarif(self, self._spec, self._rule_results)
+        return report_sarif(self, self._spec, self._rule_results, embed_sbom=embed_sbom)
 
     def check_compliance(self) -> bool:
         """

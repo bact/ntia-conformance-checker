@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,9 @@ from ntia_conformance_checker import (
     BaseChecker,
     RuleBasedChecker,
     SbomChecker,
+    main,
 )
+from ntia_conformance_checker.cli_utils import print_output
 from ntia_conformance_checker.registry import get_spec
 from ntia_conformance_checker.spec import SpecMaturity, SpecTaxonomies
 
@@ -64,9 +67,9 @@ def _check_rules(path: str, compliance: str) -> RuleBasedChecker:
     return checker
 
 
-def _run(checker: BaseChecker) -> dict[str, Any]:
+def _run(checker: BaseChecker, embed_sbom: bool = False) -> dict[str, Any]:
     """Get the only run of a log, after checks that hold for every log."""
-    log = checker.output_sarif()
+    log = checker.output_sarif(embed_sbom=embed_sbom)
     assert list(log) == ["version", "$schema", "runs"]
     assert log["version"] == "2.1.0"
     run: dict[str, Any] = json.loads(json.dumps(log))["runs"][0]
@@ -509,13 +512,15 @@ def test_unparsable_file(tmp_path: Path, standard: str, sbom_spec: str) -> None:
 
 
 @pytest.mark.parametrize("file", ["", "no\0file.json"])
-def test_no_file(file: str) -> None:
-    """Without a file that can be read, the log says so."""
+def test_no_file(file: str, caplog: pytest.LogCaptureFixture) -> None:
+    """Without a file that can be read, the log says so and has no contents."""
     checker = SbomChecker(file, compliance="ntia")
     checker.parsing_errors.clear()
-    run = _run(checker)
+    run = _run(checker, embed_sbom=True)
     assert "could not be read" in str(run["invocations"][0])
     assert ("artifacts" in run) == bool(file)
+    assert "contents" not in run.get("artifacts", [{}])[0]
+    assert ("not embedded" in caplog.text) == bool(file)
 
 
 def test_taxon_guids_are_stable() -> None:
@@ -796,3 +801,50 @@ def test_skipped_validation(path: str, standard: str) -> None:
             rule = run["tool"]["driver"]["rules"][override["descriptor"]["index"]]
             assert rule["id"] == "spdx.validation-message"
             assert override["descriptor"]["id"] == rule["id"]
+
+
+@pytest.mark.parametrize("standard", ["ntia", "bsi"])
+@pytest.mark.parametrize("data", [b'{"a": "\r\n"}', b"\xff\x00"])
+def test_embedded_sbom(tmp_path: Path, data: bytes, standard: str) -> None:
+    """The file is embedded on request, as text or, if not UTF-8, as binary."""
+    sbom = tmp_path / "sbom.json"
+    sbom.write_bytes(data)
+    checker = SbomChecker(str(sbom), compliance=standard)
+    assert "contents" not in _run(checker)["artifacts"][0]
+    contents = _run(checker, embed_sbom=True)["artifacts"][0]["contents"]
+    if data.startswith(b"{"):
+        assert contents == {"text": data.decode()}
+    else:
+        assert contents == {"binary": "/wA="}
+
+
+@pytest.mark.parametrize("path", [SPDX2, NO_SUPPLIER2])
+@pytest.mark.parametrize("output", ["sarif", "sarif-sbom"])
+def test_cli(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], path: str, output: str
+) -> None:
+    """The log is the same on stdout, in a file, and in a second run."""
+    out_file = tmp_path / "out.sarif"
+    command = ["sbomcheck", str(DATA / path), "-r", output]
+    for argv in (command, [*command, "-o", str(out_file)]):
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(sys, "argv", argv)
+            with pytest.raises(SystemExit) as exc:
+                main.main()
+        assert exc.value.code == (0 if path == SPDX2 else 1)
+    log = capsys.readouterr().out
+    assert log == out_file.read_text(encoding="utf-8")
+    assert log.isascii()  # So that any console can show it.
+    assert next(iter(json.loads(log))) == "version"  # §3.13.2
+    run = json.loads(log)["runs"][0]
+    assert ("contents" in run["artifacts"][0]) == (output == "sarif-sbom")
+
+
+def test_write_failure(tmp_path: Path) -> None:
+    """A report file that cannot be written gives False."""
+    assert not print_output(
+        _check(SPDX2, "ntia"),
+        output_type="sarif",
+        output_file=str(tmp_path),
+        verbose=False,
+    )

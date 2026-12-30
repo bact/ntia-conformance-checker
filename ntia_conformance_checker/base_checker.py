@@ -672,9 +672,12 @@ class BaseChecker(ABC):
         """
         return report_json(self)
 
-    def output_sarif(self) -> dict[str, Any]:
+    def output_sarif(self, embed_sbom: bool = False) -> dict[str, Any]:
         """
         Create a SARIF 2.1.0 log.
+
+        Args:
+            embed_sbom: Whether to include the contents of the SBOM file.
 
         Returns:
             dict[str, Any]: The log, with the verdict in
@@ -683,7 +686,7 @@ class BaseChecker(ABC):
                 that are not met.
         """
         unmet = self._get_unmet_requirements()
-        return report_sarif(self, unmet=unmet)
+        return report_sarif(self, unmet=unmet, embed_sbom=embed_sbom)
 
     def _get_unmet_requirements(self) -> list[UnmetRequirement]:
         """

@@ -167,6 +167,8 @@ choices:
     json        Report in JSON format
     none        No report
     print       Report in regular text format
+    sarif       Report in SARIF 2.1.0 format
+    sarif-sbom  Report in SARIF 2.1.0 format, with the SBOM embedded
 
 Examples:
   sbomcheck sbom.spdx
@@ -196,6 +198,81 @@ standard with its outcome: `present`, `missing` (with what is missing),
 tool has no check for the rule yet). A rule without a check is `not-checked`
 on any SBOM. A checked rule is `missing` if the SBOM cannot be parsed or has
 no component to check.
+
+To generate a [SARIF 2.1.0][sarif] log, run:
+
+```bash
+sbomcheck sbom.json --output sarif --output-file report.sarif
+```
+
+- The results are problems only: each component, or the document, that misses a
+  required or recommended element (for `bsi`, only a required one).
+  `runs[0].properties` has the verdict, `conformant`, and, for `ntia` and
+  `fsct3`, the outcome of every rule, `ruleOutcomes`.
+- `ntia` and `fsct3` describe all their rules. The full description of a rule
+  says so if it was not checked, and can name what its check leaves out. `bsi`
+  describes only the requirements that are not met. Their IDs, such as
+  `bsi.sha512_hash`, are temporary: they will change when `bsi` gets a rule file.
+- Every standard reports validation messages, remarks of the compliance check,
+  links to missing elements, and components that the check cannot reach from the
+  SBOM root.
+- An SBOM that cannot be parsed has one result: `executionSuccessful` is
+  `false`, all the errors are in `toolExecutionNotifications`, and every rule
+  that would be checked is `missing` in `ruleOutcomes`. There is no log at all if
+  the SPDX version of the file cannot be detected or is not supported.
+- `sarif-sbom` also puts the contents of the SBOM file in the log.
+- The SBOM is located by its path relative to the working directory, with the
+  base id `%SRCROOT%`. Run `sbomcheck` from the root of the repository, so that
+  other tools can match the path to the file. An SBOM outside the working
+  directory is located by its file name only, with the base id `SBOMDIR`, and a
+  warning is logged.
+- A result has the line that defines its element. It has none if it concerns the
+  whole document or if the line is not certain, as in JSON without line breaks
+  and SPDX 2 RDF/XML.
+- A result has a fingerprint, `primaryLocationLineHash`, so that GitHub can track
+  it when the SBOM changes. It is of the file, the rule and the element, and, for
+  a problem in the document, the message, unless the SBOM cannot be read.
+- Element IDs are shown as the SBOM parser gives them. For an SPDX 2 RDF/XML
+  file that uses relative references without `xml:base`, they can include a
+  local path.
+- Text from the SBOM is shown as plain text. If it has link syntax, such as
+  `[text](address)`, it is escaped and a warning is logged.
+
+In a CI job, use the exit code to decide whether to fail, not the number of
+results. It is 1 if the SBOM is not conformant or cannot be parsed; the log is
+written first. To show the problems of an SBOM that is committed to a GitHub
+repository as code scanning alerts:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+  actions: read  # only for a private repository, which needs Code Security
+steps:
+  - uses: actions/checkout@v7
+  - run: pip install ntia-conformance-checker
+  - run: sbomcheck sbom.json --comply ntia --output sarif --output-file ntia.sarif
+  - uses: github/codeql-action/upload-sarif@v4
+    if: ${{ !cancelled() && hashFiles('ntia.sarif') != '' }}
+    with:
+      sarif_file: ntia.sarif
+      category: sbom-ntia  # one for each SBOM and standard
+```
+
+- Require the job, not the code scanning check, in a pull request. GitHub
+  comments on and counts only alerts on lines that the pull request changes. If it
+  removes a supplier, for example, the alert is on the line with the ID of the
+  component, so only the job fails.
+- While the SBOM cannot be parsed, GitHub shows only that alert, and the others
+  of the SBOM as fixed.
+- The upload logs a warning about an "inconsistent fingerprint value" for each
+  result with a line. It is harmless: GitHub keeps the fingerprint of the log.
+- Use an SBOM with line breaks, so that the results have lines. GitLab keeps only
+  one result for each rule and line, or for each rule if there is no line.
+- For an SBOM that is not committed, such as one made in the job, use the exit
+  code and another report format: the alerts would have no file to show.
+- GitLab reads the log, as `artifacts:reports:sarif`, only if the job succeeds.
+  Add `|| test $? -eq 1` to the command, and check the result in another job.
 
 To analyze an SPDX 3 JSON file, run:
 
@@ -331,5 +408,6 @@ Check out the [frequently asked questions](./FAQ.md) document.
 [ntia-spdx23]: https://spdx.github.io/spdx-spec/v2.3/how-to-use/#k22-mapping-ntia-minimum-elements-to-spdx-fields
 [fsct3]: https://www.cisa.gov/resources-tools/resources/framing-software-component-transparency-2024
 [bsi]: https://www.bsi.bund.de/SharedDocs/Downloads/EN/BSI/Publications/TechGuidelines/TR03183/BSI-TR-03183-2_v2_1_0.html
+[sarif]: https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html
 [sbom-reqs]: https://drive.google.com/file/d/14HZGYD7pSSWEmtaHZzWrzPhxCXaCnloJ/view
 [pypi]: https://pypi.org/project/ntia-conformance-checker/
