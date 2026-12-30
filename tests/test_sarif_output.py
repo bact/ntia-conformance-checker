@@ -16,6 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from spdx_tools.spdx.validation.validation_message import (
+    ValidationContext,
+    ValidationMessage,
+)
 
 from ntia_conformance_checker import (
     BaseChecker,
@@ -30,6 +34,7 @@ SPDX2 = "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
 SPDX3 = "spdx3/no_elements_missing.json"
 NO_SUPPLIER2 = "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
 NO_SUPPLIER3 = "spdx3/missing_supplier_name.json"
+UNORDERED = "graph_connectivity/unordered_output/unordered_output_spdx3.json"
 SUPPLIER_RULE = "BOM-NTIA2021-DF-001"
 
 UNCHECKED = ("not-applicable", "out-of-scope", "not-checked")
@@ -193,7 +198,8 @@ def test_rule_above_the_baseline(maturity: int) -> None:
     index = next(i for i, r in enumerate(rules) if r["id"] == SUPPLIER_RULE)
     assert rules[index]["defaultConfiguration"]["enabled"] is False
     assert ("Not all." in rules[index]["fullDescription"]["text"]) == (maturity == 1)
-    overrides = run["invocations"][0].get("ruleConfigurationOverrides", [])
+    skipped, *overrides = run["invocations"][0]["ruleConfigurationOverrides"]
+    assert skipped["descriptor"]["id"] == "spdx.validation-message"
     override = {
         "descriptor": {"id": SUPPLIER_RULE, "index": index},
         "configuration": {"enabled": True},
@@ -251,6 +257,52 @@ def test_spec_without_taxonomy_and_sbom_without_components(tmp_path: Path) -> No
     ]
     assert finding.note
     assert texts == [finding.note]
+
+
+def test_document_problems() -> None:
+    """Links to missing elements and floating components are results."""
+    checker = _check(UNORDERED, "ntia")
+    all_results = _run(checker)["results"]
+    pointers = checker.unknown_pointer_edges
+    sources = [source for source, targets in pointers.items() for _ in targets]
+    floating = list(checker.floating_component_ids)
+    assert sources and floating
+    for rule_id, level, elements in (
+        ("spdx.unknown-pointer", "error", sources),
+        ("spdx.floating-component", "warning", floating),
+    ):
+        results = [r for r in all_results if r["ruleId"] == rule_id]
+        assert {r["level"] for r in results} == {level}
+        names = [r["locations"][0]["logicalLocations"][0]["name"] for r in results]
+        assert sorted(names) == sorted(elements)
+        texts = [r["message"]["text"] for r in results]
+        assert texts == sorted(texts)
+
+
+def test_missing_end_of_link() -> None:
+    """The message says which end of a link is missing."""
+    checker = _check(SPDX2, "ntia")
+    checker.unknown_pointer_edges = {"a": ["x"], "x": ["a", "y"]}
+    checker.missing_element_ids = {"x", "y"}
+    assert [r["message"]["text"] for r in _run(checker)["results"]] == [
+        "Element 'a' links to missing element 'x'.",
+        "Missing element 'x' links to element 'a'.",
+        "Missing element 'x' links to missing element 'y'.",
+    ]
+
+
+@pytest.mark.parametrize("ids", [("a", "b"), (None, "b"), (None, None)])
+def test_validation_message(ids: tuple[str | None, str | None]) -> None:
+    """A validation message is an error, located at its element or the parent."""
+    checker = _check(SPDX2, "ntia")
+    context = ValidationContext(spdx_id=ids[0], parent_id=ids[1])
+    checker.validation_messages.append(ValidationMessage("Wrong a-b.", context))
+    text = "Wrong a-b." + next((f" ({i})" for i in ids if i), "")
+    (result,) = (r for r in _run(checker)["results"] if r["message"]["text"] == text)
+    assert result["ruleId"] == "spdx.validation-message"
+    assert result["level"] == "error"
+    places = [place["logicalLocations"][0] for place in result["locations"]]
+    assert [place["name"] for place in places] == [i for i in ids if i][:1]
 
 
 def test_maturity_level_without_rules() -> None:
@@ -330,3 +382,46 @@ def test_message_is_literal(
     link = re.compile(r"\[([^\\\[\]]|\\[\\\[\]])*\]\(")
     assert not any(link.search(text) for text in texts)
     assert caplog.text.count("have link syntax") == ("](" in name)
+
+
+@pytest.mark.parametrize(
+    ("path", "standard", "text", "level"),
+    [
+        (SPDX2, "bsi", "", "warning"),
+        (NO_SUPPLIER2, "ntia", "Remark.", "warning"),
+        (NO_SUPPLIER2, "ntia", "Advisory: remark.", "note"),
+        (SPDX2, "ntia", "Remark.", "warning"),
+        (SPDX2, "ntia", "Advisory: remark.", "note"),
+    ],
+)
+def test_conformance_message_level(
+    path: str, standard: str, text: str, level: str
+) -> None:
+    """The level depends on the message, not on the verdict (§3.27.10)."""
+    checker = _check(path, standard)
+    if text:
+        message = ValidationMessage(text, ValidationContext())
+        checker.conformance_messages.append(message)
+    (result,) = (
+        r for r in _run(checker)["results"] if r["ruleId"] == "spdx.conformance-message"
+    )
+    assert result["level"] == level
+
+
+@pytest.mark.parametrize("path", [SPDX2, SPDX3])
+@pytest.mark.parametrize("standard", ["ntia", "fsct3", "bsi"])
+def test_skipped_validation(path: str, standard: str) -> None:
+    """The run disables the validation rule only if it is skipped (§3.20.5)."""
+    sbom_spec = "spdx3" if path == SPDX3 else "spdx2"
+    for validate in (True, False):
+        checker = SbomChecker(
+            str(DATA / path), validate, compliance=standard, sbom_spec=sbom_spec
+        )
+        run = _run(checker)
+        overrides = run["invocations"][0].get("ruleConfigurationOverrides", [])
+        assert len(overrides) == (0 if validate else 1)
+        for override in overrides:
+            assert override["configuration"] == {"enabled": False}
+            rule = run["tool"]["driver"]["rules"][override["descriptor"]["index"]]
+            assert rule["id"] == "spdx.validation-message"
+            assert override["descriptor"]["id"] == rule["id"]

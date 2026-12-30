@@ -9,8 +9,9 @@ SARIF report.
 Clause numbers are those of SARIF 2.1.0 incorporating Errata 01:
 https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html
 
-Every checker reports the tool and the verdict. A checker that evaluates a
-:class:`~.spec.Spec` also reports its rules and their categories.
+Every checker reports the tool, problems in the SBOM document, and the
+verdict. A checker that evaluates a :class:`~.spec.Spec` also reports
+its rules and their categories.
 
 Results are problems only. Tools that import a log, such as GitHub code scanning
 and GitLab, do not read ``kind``, so they would show a rule that passed as a
@@ -19,6 +20,7 @@ problem. ``run.properties`` has the outcome of every rule.
 * If the SBOM cannot be parsed, the run failed: each error is a notification
   (§3.58.6 "level property"). There is no result. A checker with rules gives
   the outcome ``missing`` for each rule that it would check.
+* Any other problem concerns the SBOM only, so it is a result.
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from typing import TYPE_CHECKING, Any
 from .constants import MATURITY_ADVISORY
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from .base_checker import BaseChecker
     from .model import RuleResult
@@ -46,6 +48,38 @@ _TOOL_URI = "https://github.com/spdx/ntia-conformance-checker"
 # Notifications, in the order that the driver describes them.
 _PARSING_ERROR = "spdx.parsing-error"
 _MATURITY_LEVEL = "sbomcheck.maturity-level"
+_VALIDATION_MESSAGE = "spdx.validation-message"
+_CONFORMANCE_MESSAGE = "spdx.conformance-message"
+
+# Problems that any checker can report, whatever the compliance standard (FAQ.md
+# Q7 has the basis of those with links and floating components):
+# rule id -> (name, level, description, help).
+_DOCUMENT_RULES: dict[str, tuple[str, str, str, str]] = {
+    _VALIDATION_MESSAGE: (
+        "SpdxValidationMessage",
+        "error",
+        "An SBOM must be valid under its SPDX specification.",
+        "Correct the element that the message names, or the tool that made it.",
+    ),
+    "spdx.unknown-pointer": (
+        "SpdxUnknownPointer",
+        "error",
+        "Each element that a link refers to must be defined or declared external.",
+        "Add the missing element, declare it external, or remove the link.",
+    ),
+    "spdx.floating-component": (
+        "SpdxFloatingComponent",
+        "warning",
+        "The compliance check covers only what can be reached from the SBOM root.",
+        "Add a relationship that the check follows from the root to the component.",
+    ),
+    _CONFORMANCE_MESSAGE: (
+        "SpdxConformanceMessage",
+        "warning",
+        "The compliance check has a remark on the SBOM or on the check itself.",
+        "Read the message.",
+    ),
+}
 
 
 def _message(text: str) -> dict[str, str]:
@@ -114,6 +148,89 @@ def _locations(
             logical["properties"] = {"elementName": name}
         location["logicalLocations"] = [logical]
     return [location] if location else []
+
+
+# ---- Problems in the SBOM document ----------------------------------------
+
+
+def _document_problems(checker: BaseChecker) -> Iterator[tuple[str, str, str, str]]:
+    """
+    Collect the problems that do not depend on the rules of a standard.
+
+    Args:
+        checker: The checker of a parsed SBOM.
+
+    Yields:
+        tuple[str, str, str, str]: (rule id, text, SPDX ID of the element or
+            an empty string, kind of the element).
+    """
+    for rule_id, messages in (
+        (_VALIDATION_MESSAGE, checker.validation_messages),
+        (_CONFORMANCE_MESSAGE, checker.conformance_messages),
+    ):
+        for message in messages:
+            text = message.validation_message
+            if text.startswith(MATURITY_ADVISORY):  # See _invocation().
+                continue
+            element_id = message.context.spdx_id or message.context.parent_id or ""
+            # Not every tool shows the location. An ID can start another one.
+            whole = rf"(?<![\w.-]){re.escape(element_id)}(?![\w.-])"
+            if element_id and not re.search(whole, text):
+                text += f" ({element_id})"
+            yield rule_id, text, element_id, "element"
+    missing = checker.missing_element_ids
+    for source, targets in checker.unknown_pointer_edges.items():
+        start = "Missing element" if source in missing else "Element"
+        for target in targets:
+            end = "missing element" if target in missing else "element"
+            text = f"{start} '{source}' links to {end} '{target}'."
+            yield "spdx.unknown-pointer", text, source, "element"
+    for component_id in checker.floating_component_ids:
+        text = f"Component '{component_id}' cannot be reached from the SBOM root, "
+        text += "so the compliance check left it out."
+        yield "spdx.floating-component", text, component_id, "package"
+
+
+def _document_level(rule_id: str, text: str) -> str:
+    """
+    Get the severity of a problem in the SBOM document (§3.27.10 "level property").
+
+    It depends on the problem only, not on the verdict, so that it does not
+    change when another problem is solved.
+
+    Args:
+        rule_id: A key of ``_DOCUMENT_RULES``.
+        text: The text of the problem.
+
+    Returns:
+        str: The level of the rule, or ``note`` for an advisory.
+    """
+    if rule_id == _CONFORMANCE_MESSAGE and text.startswith("Advisory:"):
+        return "note"
+    return _DOCUMENT_RULES[rule_id][1]
+
+
+def _document_results(checker: BaseChecker) -> list[dict[str, Any]]:
+    """
+    Report the problems that do not depend on the rules of a standard.
+
+    Args:
+        checker: The checker of a parsed SBOM.
+
+    Returns:
+        list[dict[str, Any]]: One result per problem, sorted, as problems may
+            come from unordered collections.
+    """
+    return [
+        {
+            "ruleId": rule_id,
+            "kind": "fail",
+            "level": _document_level(rule_id, text),
+            "message": _message(text),
+            "locations": _locations(element_id, kind),
+        }
+        for rule_id, text, element_id, kind in sorted(_document_problems(checker))
+    ]
 
 
 # ---- Rules and taxonomy ---------------------------------------------------
@@ -326,7 +443,7 @@ def _driver() -> dict[str, Any]:
     Describe the tool (§3.19 "toolComponent object").
 
     Returns:
-        dict[str, Any]: The driver, without rules.
+        dict[str, Any]: The driver, with the rules that every checker has.
     """
     try:
         tool_version = version(_TOOL_NAME)
@@ -346,7 +463,18 @@ def _driver() -> dict[str, Any]:
                 "shortDescription": _message("The maturity level adds no rule."),
             },
         ],
-        "rules": [],
+        "rules": [
+            {
+                "id": rule_id,
+                "name": name,
+                "shortDescription": _message(text),
+                "fullDescription": _message(text),
+                "help": _message(help_text),
+                "defaultConfiguration": {"level": level},
+                "properties": {"tags": ["sbom"]},
+            }
+            for rule_id, (name, level, text, help_text) in _DOCUMENT_RULES.items()
+        ],
     }
 
 
@@ -362,6 +490,9 @@ def _invocation(checker: BaseChecker) -> dict[str, Any]:
             not parsed, and then has a notification for each distinct error.
             A remark on the chosen maturity level is about the tool, not the
             SBOM (§3.20.22 "toolConfigurationNotifications property").
+            If the user skipped validation, it disables that rule for the run
+            (§3.20.5 "ruleConfigurationOverrides property", §3.50.2 "enabled
+            property"); by default the rule is enabled.
     """
     errors: list[str] = []
     if not checker.doc:
@@ -390,6 +521,14 @@ def _invocation(checker: BaseChecker) -> dict[str, Any]:
                 "message": _message(remark),
             }
             for remark in remarks
+        ]
+    if not checker.validate:
+        index = list(_DOCUMENT_RULES).index(_VALIDATION_MESSAGE)
+        invocation["ruleConfigurationOverrides"] = [
+            {
+                "descriptor": {"id": _VALIDATION_MESSAGE, "index": index},
+                "configuration": {"enabled": False},
+            }
         ]
     return invocation
 
@@ -428,7 +567,7 @@ def _add_rules(
             run["results"] += _rule_results(spec, rule, result)
     if overrides:
         invocation = run["invocations"][0]
-        invocation["ruleConfigurationOverrides"] = overrides
+        invocation.setdefault("ruleConfigurationOverrides", []).extend(overrides)
     if spec.taxonomies.category:  # §3.14.8 "taxonomies property"
         run["taxonomies"] = [_taxonomy(spec)]
         driver["supportedTaxonomies"] = [_taxonomy_ref(spec)]
@@ -452,6 +591,7 @@ def report_sarif(
     """
     outcomes = rule_results or {}
     driver = _driver()
+    results: list[dict[str, Any]] = []
     properties: dict[str, Any] = {
         "conformant": checker.compliant,
         "complianceStandard": checker.compliance_standard,
@@ -463,9 +603,11 @@ def report_sarif(
         "tool": {"driver": driver},
         "invocations": [_invocation(checker)],
         "columnKind": "unicodeCodePoints",
-        "results": [],
+        "results": results,
         "properties": properties,
     }
+    if checker.doc:
+        results += _document_results(checker)
     if spec is not None:
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
