@@ -9,8 +9,8 @@ SARIF report.
 Clause numbers are those of SARIF 2.1.0 incorporating Errata 01:
 https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os-complete.html
 
-Every checker reports the tool, problems in the SBOM document, and the
-verdict. A checker that evaluates a :class:`~.spec.Spec` also reports
+Every checker reports the tool, the SBOM file, problems in the SBOM document,
+and the verdict. A checker that evaluates a :class:`~.spec.Spec` also reports
 its rules and their categories.
 
 Results are problems only. Tools that import a log, such as GitHub code scanning
@@ -26,10 +26,12 @@ problem. ``run.properties`` has the outcome of every rule.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import uuid
 from importlib.metadata import PackageNotFoundError, version
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
+from urllib.parse import quote
 
 from .constants import MATURITY_ADVISORY
 
@@ -50,6 +52,15 @@ _PARSING_ERROR = "spdx.parsing-error"
 _MATURITY_LEVEL = "sbomcheck.maturity-level"
 _VALIDATION_MESSAGE = "spdx.validation-message"
 _CONFORMANCE_MESSAGE = "spdx.conformance-message"
+
+# URI base ids (§3.4.4 "uriBaseId property") and what they stand for: the first
+# for an SBOM file under the working directory, the second for any other.
+_SOURCE_ROOT = "%SRCROOT%"
+_SBOM_DIR = "SBOMDIR"
+_BASE_DESCRIPTIONS = {
+    _SOURCE_ROOT: "The directory that the checker was run in.",
+    _SBOM_DIR: "The directory of the SBOM file.",
+}
 
 # Problems that any checker can report, whatever the compliance standard (FAQ.md
 # Q7 has the basis of those with links and floating components):
@@ -121,27 +132,141 @@ def _warn_of_link_syntax(run: dict[str, Any]) -> None:
         )
 
 
-# ---- Locations ------------------------------------------------------------
+# ---- Artifact and locations -----------------------------------------------
+
+
+class _SbomFile(NamedTuple):
+    """
+    How the log refers to the SBOM file.
+
+    Attributes:
+        path: The path to show, with ``/`` separators; empty if no file.
+        base_id: The URI base id that the path is relative to.
+    """
+
+    path: str
+    base_id: str
+
+    @property
+    def location(self) -> dict[str, Any]:
+        """
+        Locate the file (§3.4 "artifactLocation object").
+
+        Returns:
+            dict[str, Any]: A relative reference, percent-encoded (§3.10.1,
+                §3.10.4), and its base id.
+        """
+        return {"uri": quote(os.fsencode(self.path)), "uriBaseId": self.base_id}
+
+    @property
+    def base_ids(self) -> dict[str, Any]:
+        """
+        Describe the base id (§3.14.14 "originalUriBaseIds property").
+
+        Returns:
+            dict[str, Any]: The base id and its description. It has no ``uri``,
+                which may be omitted to avoid revealing an absolute path
+                (§3.14.14 NOTE 1).
+        """
+        text = _BASE_DESCRIPTIONS[self.base_id]
+        return {self.base_id: {"description": _message(text)}}
+
+
+def _path_from_working_directory(file: str) -> str | None:
+    """
+    Get the path of a file relative to the working directory.
+
+    Args:
+        file: The path of the file, as given to the checker.
+
+    Returns:
+        str | None: The path with symbolic links resolved, or, if that is not
+            under the working directory, the path as given, without ``.`` and
+            ``..`` segments; ``None`` if neither is under it.
+    """
+    try:
+        absolute, resolved = os.path.abspath(file), os.path.realpath(file)
+        root = os.path.realpath(os.getcwd())
+        path = os.path.relpath(resolved, root)
+    except (OSError, ValueError):  # No working directory, or another drive.
+        return None
+    if path.split(os.sep, 1)[0] != os.pardir:
+        return path
+    # Without its ".." segments, a path through a link can name another file
+    # (§3.10.2 NOTE 1).
+    if os.path.realpath(absolute) != resolved:
+        return None
+    folder = os.path.dirname(absolute)
+    while os.path.realpath(folder) != root:
+        if folder == os.path.dirname(folder):
+            return None
+        folder = os.path.dirname(folder)
+    return os.path.relpath(absolute, folder)
+
+
+def _sbom_file(file: str) -> _SbomFile:
+    """
+    Decide how the log refers to the SBOM file.
+
+    Args:
+        file: The path of the file, as given to the checker; may be empty.
+
+    Returns:
+        _SbomFile: The path from the working directory. If the file is not
+            under it, the file name only, as a path would need ``..``
+            segments, which a consumer should reject (§3.10.2); this is
+            logged as a warning.
+    """
+    path = _path_from_working_directory(file) if file else ""
+    if path is not None:
+        return _SbomFile(path.replace(os.sep, "/"), _SOURCE_ROOT)
+    logging.warning(
+        "The SBOM is outside the working directory, so the SARIF log locates it "
+        "by file name only."
+    )
+    name = os.path.basename(os.path.normpath(file))
+    return _SbomFile(name, _SBOM_DIR)
+
+
+def _artifact(sbom_file: _SbomFile) -> dict[str, Any]:
+    """
+    Describe the SBOM file (§3.24 "artifact object").
+
+    Args:
+        sbom_file: How the log refers to the file.
+
+    Returns:
+        dict[str, Any]: The artifact.
+    """
+    return {
+        "location": sbom_file.location,
+        "roles": ["analysisTarget"],
+    }
 
 
 def _locations(
-    element_id: str = "", kind: str = "element", name: str = ""
+    sbom_file: _SbomFile, element_id: str = "", kind: str = "element", name: str = ""
 ) -> list[dict[str, Any]]:
     """
     Locate a result (§3.27.12 "locations property").
 
     Args:
+        sbom_file: How the log refers to the SBOM file.
         element_id: SPDX ID of the element concerned; empty for the document.
         kind: The kind of the element (§3.33.7 "kind property").
         name: Name of the element, if known.
 
     Returns:
-        list[dict[str, Any]]: One location, or none if there is no element.
-            The element is identified by its SPDX ID, as the fully qualified
-            name of a top-level logical location equals its name (§3.33.5);
-            its own name is in the property bag.
+        list[dict[str, Any]]: One location, or none if there is no file and no
+            element. The element is identified by its SPDX ID, as the fully
+            qualified name of a top-level logical location equals its name
+            (§3.33.5); its own name is in the property bag.
     """
     location: dict[str, Any] = {}
+    if sbom_file.path:
+        location["physicalLocation"] = {
+            "artifactLocation": {**sbom_file.location, "index": 0}
+        }
     if element_id or name:
         logical: dict[str, Any] = {"name": element_id or name, "kind": kind}
         if name:
@@ -210,12 +335,15 @@ def _document_level(rule_id: str, text: str) -> str:
     return _DOCUMENT_RULES[rule_id][1]
 
 
-def _document_results(checker: BaseChecker) -> list[dict[str, Any]]:
+def _document_results(
+    checker: BaseChecker, sbom_file: _SbomFile
+) -> list[dict[str, Any]]:
     """
     Report the problems that do not depend on the rules of a standard.
 
     Args:
         checker: The checker of a parsed SBOM.
+        sbom_file: How the log refers to the SBOM file.
 
     Returns:
         list[dict[str, Any]]: One result per problem, sorted, as problems may
@@ -227,7 +355,7 @@ def _document_results(checker: BaseChecker) -> list[dict[str, Any]]:
             "kind": "fail",
             "level": _document_level(rule_id, text),
             "message": _message(text),
-            "locations": _locations(element_id, kind),
+            "locations": _locations(sbom_file, element_id, kind),
         }
         for rule_id, text, element_id, kind in sorted(_document_problems(checker))
     ]
@@ -387,7 +515,7 @@ def _missing_text(what: str, component_id: str = "", name: str = "") -> str:
 
 
 def _rule_results(
-    spec: Spec, rule: SpecRule, result: RuleResult
+    spec: Spec, rule: SpecRule, result: RuleResult, sbom_file: _SbomFile
 ) -> list[dict[str, Any]]:
     """
     Report what is missing under a rule (§3.27 "result object").
@@ -396,6 +524,7 @@ def _rule_results(
         spec: The standard.
         rule: A rule of the standard.
         result: The result of the rule.
+        sbom_file: How the log refers to the SBOM file.
 
     Returns:
         list[dict[str, Any]]: One result per finding, with the severity of the
@@ -417,7 +546,7 @@ def _rule_results(
                 "kind": "fail",
                 "level": level,
                 "message": _message(finding.note or text),
-                "locations": _locations(element, "package", name),
+                "locations": _locations(sbom_file, element, "package", name),
             }
         )
     return results
@@ -538,6 +667,7 @@ def _add_rules(
     checker: BaseChecker,
     spec: Spec,
     outcomes: Mapping[str, RuleResult],
+    sbom_file: _SbomFile,
 ) -> None:
     """
     Add the rules of a standard, their categories and their results to a run.
@@ -551,6 +681,7 @@ def _add_rules(
         checker: The checker with results to report.
         spec: The standard that the checker evaluates.
         outcomes: Rule id to its result, for every rule of ``spec``.
+        sbom_file: How the log refers to the SBOM file.
     """
     driver = run["tool"]["driver"]
     overrides = []
@@ -564,7 +695,7 @@ def _add_rules(
             )
         driver["rules"].append(_descriptor(spec, rule, checked))
         if checker.doc:
-            run["results"] += _rule_results(spec, rule, result)
+            run["results"] += _rule_results(spec, rule, result, sbom_file)
     if overrides:
         invocation = run["invocations"][0]
         invocation.setdefault("ruleConfigurationOverrides", []).extend(overrides)
@@ -590,6 +721,7 @@ def report_sarif(
         dict[str, Any]: The log, with JSON types only.
     """
     outcomes = rule_results or {}
+    sbom_file = _sbom_file(checker.file)
     driver = _driver()
     results: list[dict[str, Any]] = []
     properties: dict[str, Any] = {
@@ -606,12 +738,15 @@ def report_sarif(
         "results": results,
         "properties": properties,
     }
+    if checker.file:
+        run["artifacts"] = [_artifact(sbom_file)]
+        run["originalUriBaseIds"] = sbom_file.base_ids
     if checker.doc:
-        results += _document_results(checker)
+        results += _document_results(checker, sbom_file)
     if spec is not None:
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
-        _add_rules(run, checker, spec, outcomes)
+        _add_rules(run, checker, spec, outcomes, sbom_file)
     _index_rules(run)
     _warn_of_link_syntax(run)
     return {"version": _SARIF_VERSION, "$schema": _SARIF_SCHEMA, "runs": [run]}

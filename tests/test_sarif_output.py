@@ -10,10 +10,13 @@ Clause numbers are those of SARIF 2.1.0 incorporating Errata 01.
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import pytest
 from spdx_tools.spdx.validation.validation_message import (
@@ -35,7 +38,10 @@ SPDX3 = "spdx3/no_elements_missing.json"
 NO_SUPPLIER2 = "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
 NO_SUPPLIER3 = "spdx3/missing_supplier_name.json"
 UNORDERED = "graph_connectivity/unordered_output/unordered_output_spdx3.json"
+RDF = "missing_supplier_name/SPDXRdfExample-v2.3.spdx.rdf.xml"
 SUPPLIER_RULE = "BOM-NTIA2021-DF-001"
+
+POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="Not possible on Windows")
 
 UNCHECKED = ("not-applicable", "out-of-scope", "not-checked")
 
@@ -137,18 +143,25 @@ def test_rules_and_results(standard: str, path: str) -> None:
     ],
 )
 def test_fail_result(
+    monkeypatch: pytest.MonkeyPatch,
     path: str,
     rule_id: str,
     element: bool,
     level: str,
 ) -> None:
-    """A finding has the level of its rule and names the component."""
+    """A finding has the level of its rule and is located in the file."""
+    monkeypatch.chdir(DATA)
     checker = _check_rules(path, "ntia" if "NTIA" in rule_id else "fsct3")
     finding = checker.rule_results()[rule_id].findings[0]
     result = next(r for r in _run(checker)["results"] if r["ruleId"] == rule_id)
     assert result["level"] == level
+    (location,) = result["locations"]
+    assert location["physicalLocation"]["artifactLocation"] == {
+        "uri": path,
+        "uriBaseId": "%SRCROOT%",
+        "index": 0,
+    }
     if element:
-        (location,) = result["locations"]
         (logical,) = location["logicalLocations"]
         assert logical == {
             "name": finding.component_id,
@@ -157,7 +170,7 @@ def test_fail_result(
         }
         assert finding.component_name in result["message"]["text"]
     else:
-        assert not result["locations"]
+        assert "logicalLocations" not in location
         assert result["message"]["text"].startswith("The SBOM document is missing ")
 
 
@@ -301,8 +314,8 @@ def test_validation_message(ids: tuple[str | None, str | None]) -> None:
     (result,) = (r for r in _run(checker)["results"] if r["message"]["text"] == text)
     assert result["ruleId"] == "spdx.validation-message"
     assert result["level"] == "error"
-    places = [place["logicalLocations"][0] for place in result["locations"]]
-    assert [place["name"] for place in places] == [i for i in ids if i][:1]
+    logical = result["locations"][0].get("logicalLocations", [])
+    assert [place["name"] for place in logical] == [i for i in ids if i][:1]
 
 
 def test_maturity_level_without_rules() -> None:
@@ -346,6 +359,7 @@ def test_no_file(file: str) -> None:
     checker.parsing_errors.clear()
     run = _run(checker)
     assert "could not be read" in str(run["invocations"][0])
+    assert ("artifacts" in run) == bool(file)
 
 
 def test_taxon_guids_are_stable() -> None:
@@ -382,6 +396,148 @@ def test_message_is_literal(
     link = re.compile(r"\[([^\\\[\]]|\\[\\\[\]])*\]\(")
     assert not any(link.search(text) for text in texts)
     assert caplog.text.count("have link syntax") == ("](" in name)
+
+
+def _location(run: dict[str, Any]) -> tuple[str, str]:
+    """Get (uri, base id) of the SBOM file, after a check that all agree."""
+    location = run["artifacts"][0]["location"]
+    for result in run["results"]:
+        (place,) = result["locations"]
+        assert place["physicalLocation"]["artifactLocation"] == {
+            **location,
+            "index": 0,
+        }
+    ((base_id, base),) = run["originalUriBaseIds"].items()
+    assert base.keys() == {"description"}  # No absolute "uri".
+    assert location.keys() == {"uri", "uriBaseId"}
+    assert location["uriBaseId"] == base_id
+    return location["uri"], base_id
+
+
+@pytest.mark.parametrize("path", [NO_SUPPLIER2, RDF])
+def test_location_does_not_depend_on_path_form(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+) -> None:
+    """Every way to give the same file gives the same log."""
+    folder = tmp_path / "sboms"
+    folder.mkdir()
+    name = "app" + "".join(Path(path).suffixes[-2:])
+    shutil.copy(DATA / path, folder / name)
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / f"link.{name}").symlink_to(folder / name)
+    (tmp_path / "folder-link").symlink_to(folder)
+    monkeypatch.chdir(tmp_path)
+    logs = set()
+    for given in (
+        str(folder / name),
+        str(tmp_path / "x" / ".." / "sboms" / name),
+        f"sboms/{name}",
+        f"./sboms/{name}",
+        f"sboms/../sboms/{name}",
+        f"../{tmp_path.name}/sboms/{name}",
+        f"folder-link/{name}",
+        f"x/link.{name}",
+    ):
+        run = _run(SbomChecker(given, compliance="ntia"))
+        assert run["results"]
+        assert _location(run) == (f"sboms/{name}", "%SRCROOT%")
+        logs.add(json.dumps(run))
+    assert len(logs) == 1
+
+    monkeypatch.chdir(folder)
+    logs = {
+        json.dumps(_run(SbomChecker(given, compliance="ntia")))
+        for given in (name, f"./{name}", str(folder / name))
+    }
+    assert len(logs) == 1
+    assert _location(json.loads(logs.pop())) == (name, "%SRCROOT%")
+    assert "outside the working directory" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("name", "uri"),
+    [
+        ("a b.json", "a%20b.json"),
+        ("sbóm.json", "sb%C3%B3m.json"),
+        pytest.param("a:b.json", "a%3Ab.json", marks=POSIX_ONLY),
+        ("A#b.json", "A%23b.json"),
+        ("a%20b.json", "a%2520b.json"),
+        ("..a.json", "..a.json"),
+    ],
+)
+def test_encoded_location(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, uri: str
+) -> None:
+    """The path is percent-encoded (§3.10.1), so no name looks like a scheme."""
+    monkeypatch.chdir(tmp_path)
+    for path, expected in ((name, uri), (f"{name}/{name}", f"{uri}/{uri}")):
+        # The file need not exist to be located.
+        run = _run(SbomChecker(path, compliance="ntia"))
+        assert _location(run) == (expected, "%SRCROOT%")
+        assert unquote(expected) == path
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ("{top}/out/a b.json", ("a%20b.json", "SBOMDIR")),
+        ("../out/a b.json", ("a%20b.json", "SBOMDIR")),
+        # Without "link/..", this is another file (§3.10.2 NOTE 1).
+        pytest.param("link/../a b.json", ("a%20b.json", "SBOMDIR"), marks=POSIX_ONLY),
+        # Through a link to outside, the path of the link is under it.
+        ("{top}/cwd/link/a b.json", ("link/a%20b.json", "%SRCROOT%")),
+        ("./link/a b.json", ("link/a%20b.json", "%SRCROOT%")),
+        ("{top}/cwd-link/link/a b.json", ("link/a%20b.json", "%SRCROOT%")),
+    ],
+)
+def test_location_outside_working_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    given: str,
+    expected: tuple[str, str],
+) -> None:
+    """A file outside is located by name, with one warning, and never by ``..``."""
+    for folder in ("cwd", "out/deep"):
+        (tmp_path / folder).mkdir(parents=True)
+    for folder in ("out", "out/deep"):
+        shutil.copy(DATA / NO_SUPPLIER2, tmp_path / folder / "a b.json")
+    link_target = "out/deep" if given.startswith("link/..") else "out"
+    (tmp_path / "cwd" / "link").symlink_to(tmp_path / link_target)
+    (tmp_path / "cwd-link").symlink_to(tmp_path / "cwd")
+    monkeypatch.chdir(tmp_path / "cwd")
+    run = _run(SbomChecker(given.format(top=tmp_path), compliance="ntia"))
+    assert run["results"]
+    assert _location(run) == expected
+    warned = caplog.text.count("outside the working directory")
+    assert warned == (expected[1] == "SBOMDIR")
+    assert json.dumps(str(tmp_path))[1:-1] not in json.dumps(run)
+
+
+def test_location_on_another_drive(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file that has no relative path is located by name."""
+
+    def fail(*_: str) -> str:
+        raise ValueError("path is on mount 'D:', start on mount 'C:'")
+
+    monkeypatch.setattr(os.path, "relpath", fail)
+    assert _location(_run(_check(SPDX2, "ntia"))) == (Path(SPDX2).name, "SBOMDIR")
+
+
+@POSIX_ONLY
+def test_no_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without a working directory the SBOM is located by its file name."""
+    checker = SbomChecker(str(DATA / SPDX2), compliance="ntia")
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    checker.file = "sub/sbom.json"
+    location = _run(checker)["artifacts"][0]["location"]
+    assert location == {"uri": "sbom.json", "uriBaseId": "SBOMDIR"}
 
 
 @pytest.mark.parametrize(
