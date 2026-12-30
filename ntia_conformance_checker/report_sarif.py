@@ -11,7 +11,8 @@ https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01
 
 Every checker reports the tool, the SBOM file, problems in the SBOM document,
 and the verdict. A checker that evaluates a :class:`~.spec.Spec` also reports
-its rules and their categories.
+its rules and their categories. Any other checker gives the requirements that
+are not met.
 
 Results are problems only. Tools that import a log, such as GitHub code scanning
 and GitLab, do not read ``kind``, so they would show a rule that passed as a
@@ -42,7 +43,7 @@ from .constants import MATURITY_ADVISORY
 from .line_index import find_element_lines
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
     from .base_checker import BaseChecker
     from .model import RuleResult
@@ -111,6 +112,23 @@ _DOCUMENT_RULES: dict[str, tuple[str, str, str, str]] = {
         "Correct the file, or choose the SBOM specification that it uses.",
     ),
 }
+
+
+class UnmetRequirement(NamedTuple):
+    """
+    A requirement that an SBOM does not meet, from a checker without rules.
+
+    Attributes:
+        element: Identifies what is required, such as ``sha512_hash``.
+        what: The same as a noun phrase, for messages.
+        component_id: SPDX ID of the component; empty for the document.
+        component_name: Name of the component, if known.
+    """
+
+    element: str
+    what: str
+    component_id: str = ""
+    component_name: str = ""
 
 
 def _message(text: str) -> dict[str, str]:
@@ -411,6 +429,50 @@ def _document_results(
         }
         for rule_id, text, element_id, kind in sorted(_document_problems(checker))
     ]
+
+
+def _add_unmet_requirements(
+    run: dict[str, Any],
+    standard: str,
+    unmet: Iterable[UnmetRequirement],
+    sbom_file: _SbomFile,
+) -> None:
+    """
+    Add to a run what a checker without rules found missing.
+
+    Args:
+        run: The run to add to. Each element that is missing somewhere gets a
+            rule, as there is no list of all the requirements.
+        standard: The id of the compliance standard.
+        unmet: The requirements that are not met.
+        sbom_file: How the log refers to the SBOM file.
+    """
+    rules = {}
+    for item in unmet:
+        rule_id = f"{standard}.{item.element}"
+        text = f"'{standard}' requires {item.what}."
+        message = _missing_text(item.what, item.component_id, item.component_name)
+        rules[rule_id] = {
+            "id": rule_id,
+            "name": "".join(map(str.capitalize, re.split(r"[._]", rule_id))),
+            "shortDescription": _message(text),
+            "fullDescription": _message(text),
+            "help": _message(f"Provide {item.what}."),
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["sbom", standard]},
+        }
+        run["results"].append(
+            {
+                "ruleId": rule_id,
+                "kind": "fail",
+                "level": "error",
+                "message": _message(sbom_file.hide_absolute(message)),
+                "locations": _locations(
+                    sbom_file, item.component_id, "package", item.component_name
+                ),
+            }
+        )
+    run["tool"]["driver"]["rules"] += rules.values()
 
 
 def _add_failure(
@@ -819,6 +881,7 @@ def report_sarif(
     checker: BaseChecker,
     spec: Spec | None = None,
     rule_results: Mapping[str, RuleResult] | None = None,
+    unmet: Iterable[UnmetRequirement] = (),
 ) -> dict[str, Any]:
     """
     Build a SARIF 2.1.0 log (§3.13 "sarifLog object").
@@ -833,6 +896,7 @@ def report_sarif(
         checker: The checker with results to report.
         spec: The standard that the checker evaluates, if it is rule-based.
         rule_results: Rule id to its result, for every rule of ``spec``.
+        unmet: What is missing, if there is no ``spec``.
 
     Returns:
         dict[str, Any]: The log, with JSON types only.
@@ -864,6 +928,8 @@ def report_sarif(
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
         _add_rules(run, checker, spec, outcomes, sbom_file)
+    elif checker.doc:
+        _add_unmet_requirements(run, checker.compliance_standard, unmet, sbom_file)
     _add_failure(run, checker, sbom_file)
     _index_and_fingerprint(run)
     _warn_of_link_syntax(run)

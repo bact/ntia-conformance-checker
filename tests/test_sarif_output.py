@@ -37,6 +37,8 @@ SPDX2 = "no_elements_missing/SPDXJSONExample-v2.3.spdx.json"
 SPDX3 = "spdx3/no_elements_missing.json"
 NO_SUPPLIER2 = "missing_supplier_name/SPDXJSONExample-v2.3.spdx.json"
 NO_SUPPLIER3 = "spdx3/missing_supplier_name.json"
+NO_SHA512 = "bsi/missing_sha512_hash.json"
+BSI_OK = "bsi/compliant_bsi_spdx3.json"
 UNORDERED = "graph_connectivity/unordered_output/unordered_output_spdx3.json"
 RDF = "missing_supplier_name/SPDXRdfExample-v2.3.spdx.rdf.xml"
 SUPPLIER_RULE = "BOM-NTIA2021-DF-001"
@@ -48,7 +50,7 @@ UNCHECKED = ("not-applicable", "out-of-scope", "not-checked")
 
 def _check(path: str, compliance: str) -> BaseChecker:
     """Check a file under ``tests/data``."""
-    sbom_spec = "spdx3" if "spdx3" in path else "spdx2"
+    sbom_spec = "spdx3" if path.startswith("bsi") or "spdx3" in path else "spdx2"
     checker: BaseChecker = SbomChecker(
         str(DATA / path), compliance=compliance, sbom_spec=sbom_spec
     )
@@ -326,6 +328,51 @@ def test_validation_message(ids: tuple[str | None, str | None]) -> None:
     assert result["level"] == "error"
     logical = result["locations"][0].get("logicalLocations", [])
     assert [place["name"] for place in logical] == [i for i in ids if i][:1]
+
+
+@pytest.mark.parametrize(
+    ("path", "found"),
+    [
+        (BSI_OK, []),
+        (NO_SHA512, [("bsi.sha512_hash", "example-component", "SHA-512 hash")]),
+        (
+            "bsi/missing_sbom_uri.json",  # It has no component either.
+            [
+                ("bsi.sbom_uri", "", "a root of type Sbom or Package with a URI"),
+                ("bsi.components", "", "a component reachable from the root"),
+            ],
+        ),
+        (SPDX2, [("bsi.sbom_format", "", "a format of SPDX version 3.0.1 or higher")]),
+    ],
+)
+def test_checker_without_rules(path: str, found: list[tuple[str, str, str]]) -> None:
+    """BSI reports each requirement that is not met, and has a rule for each."""
+    run = _run(_check(path, "bsi"))
+    assert run["properties"]["conformant"] is not found
+    assert "ruleOutcomes" not in run["properties"]
+    assert "taxonomies" not in run
+    ids = [rule["id"] for rule in run["tool"]["driver"]["rules"]]
+    assert [i for i in ids if i.startswith("bsi.")] == [
+        rule_id for rule_id, *_ in found
+    ]
+    results = [r for r in run["results"] if r["ruleId"].startswith("bsi.")]
+    assert len(results) == len(found)
+    for result, (_, name, what) in zip(results, found, strict=True):
+        text = result["message"]["text"]
+        assert text.endswith(f" is missing {what}.")
+        assert (f"'{name}'" if name else "The SBOM document") in text
+
+
+def test_empty_sbom_without_rules(tmp_path: Path) -> None:
+    """Each requirement for the document is listed."""
+    sbom = tmp_path / "sbom.json"
+    context = "https://spdx.org/rdf/3.0.1/spdx-context.jsonld"
+    data = json.dumps({"@context": context, "@graph": []})
+    sbom.write_text(data, encoding="utf-8")
+    run = _run(SbomChecker(str(sbom), compliance="bsi", sbom_spec="spdx3"))
+    ids = {r["ruleId"] for r in run["results"] if r["ruleId"].startswith("bsi.")}
+    names = ("format", "creator", "timestamp", "uri")
+    assert ids == {"bsi.components", *(f"bsi.sbom_{name}" for name in names)}
 
 
 def test_fingerprint_of_document_problems() -> None:
