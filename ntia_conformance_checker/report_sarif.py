@@ -25,15 +25,19 @@ problem. ``run.properties`` has the outcome of every rule.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import os
 import re
 import uuid
+from collections import Counter
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote
 
 from .constants import MATURITY_ADVISORY
+from .line_index import find_element_lines
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -143,11 +147,13 @@ class _SbomFile(NamedTuple):
         path: The path to show, with ``/`` separators; empty if no file.
         base_id: The URI base id that the path is relative to.
         absolute: Matches an absolute path of the file in a text.
+        lines: Element ID to the line that defines it, where that is certain.
     """
 
     path: str
     base_id: str
     absolute: re.Pattern[str]
+    lines: Mapping[str, int]
 
     @property
     def location(self) -> dict[str, Any]:
@@ -241,15 +247,16 @@ def _sbom_file(file: str) -> _SbomFile:
     names = "|".join(map(re.escape, sorted(paths, key=lambda p: (-len(p), p))))
     names = names or r"(?!)"  # Without a path, match nothing.
     pattern = re.compile(rf"(?<![\w./\\-])(?:{names})(?![\w/\\-])")
+    lines = find_element_lines(file) if file else {}
     path = _path_from_working_directory(file) if file else ""
     if path is not None:
-        return _SbomFile(path.replace(os.sep, "/"), _SOURCE_ROOT, pattern)
+        return _SbomFile(path.replace(os.sep, "/"), _SOURCE_ROOT, pattern, lines)
     logging.warning(
         "The SBOM is outside the working directory, so the SARIF log locates it "
         "by file name only."
     )
     name = os.path.basename(os.path.normpath(file))
-    return _SbomFile(name, _SBOM_DIR, pattern)
+    return _SbomFile(name, _SBOM_DIR, pattern, lines)
 
 
 def _artifact(sbom_file: _SbomFile) -> dict[str, Any]:
@@ -284,13 +291,18 @@ def _locations(
         list[dict[str, Any]]: One location, or none if there is no file and no
             element. The element is identified by its SPDX ID, as the fully
             qualified name of a top-level logical location equals its name
-            (§3.33.5); its own name is in the property bag.
+            (§3.33.5); its own name is in the property bag. The line that defines
+            it is the region (§3.29.4), if known; without a region, the location
+            is the whole file.
     """
     location: dict[str, Any] = {}
     if sbom_file.path:
         location["physicalLocation"] = {
             "artifactLocation": {**sbom_file.location, "index": 0}
         }
+        if element_id in sbom_file.lines:
+            region = {"startLine": sbom_file.lines[element_id]}
+            location["physicalLocation"]["region"] = region
     if element_id or name:
         logical: dict[str, Any] = {"name": element_id or name, "kind": kind}
         if name:
@@ -576,16 +588,39 @@ def _rule_results(
     return results
 
 
-def _index_rules(run: dict[str, Any]) -> None:
+def _index_and_fingerprint(run: dict[str, Any]) -> None:
     """
-    Give each result the index of its rule, so that tools can group them.
+    Complete the results of a run, so that tools can group and track them.
+
+    Each gets the index of its rule, and the partial fingerprint that GitHub code
+    scanning reads (§3.27.17 "partialFingerprints property"). It is a hash of the
+    file, the rule and the element, and for a problem in the document also the
+    message, as an element can have several.
+
+    GitHub would hash the text at the line of the result instead. That changes
+    with any edit of the next few fields, which would reset the other alerts of
+    the component, and is the same for all results at the line.
 
     Args:
         run: The run, with all rules and results.
     """
     index = {rule["id"]: i for i, rule in enumerate(run["tool"]["driver"]["rules"])}
+    seen: Counter[str] = Counter()
     for result in run["results"]:
-        result["ruleIndex"] = index[result["ruleId"]]
+        rule_id = result["ruleId"]
+        result["ruleIndex"] = index[rule_id]
+        place = (result["locations"] or [{}])[0]
+        artifact = place.get("physicalLocation", {}).get("artifactLocation", {})
+        element = place.get("logicalLocations", [{}])[0].get("name", "")
+        parts = [artifact.get("uri", ""), rule_id, element]
+        if rule_id in _DOCUMENT_RULES:
+            parts.append(result["message"]["text"])
+        text = json.dumps(parts)  # Any text, with lone surrogates escaped.
+        digest = hashlib.sha256(text.encode("ascii")).hexdigest()[:16]
+        seen[digest] += 1
+        result["partialFingerprints"] = {
+            "primaryLocationLineHash": f"{digest}:{seen[digest]}"
+        }
 
 
 # ---- Log ------------------------------------------------------------------
@@ -778,6 +813,6 @@ def report_sarif(
         properties["maturityTarget"] = checker.maturity
         properties["ruleOutcomes"] = {k: v.outcome for k, v in outcomes.items()}
         _add_rules(run, checker, spec, outcomes, sbom_file)
-    _index_rules(run)
+    _index_and_fingerprint(run)
     _warn_of_link_syntax(run)
     return {"version": _SARIF_VERSION, "$schema": _SARIF_SCHEMA, "runs": [run]}

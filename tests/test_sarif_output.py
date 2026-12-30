@@ -74,6 +74,11 @@ def _run(checker: BaseChecker) -> dict[str, Any]:
         # Tools that do not read "kind" show every result as a problem.
         assert result["kind"] == "fail"
         assert result["level"] in ("error", "warning", "note")
+    prints = [
+        result["partialFingerprints"]["primaryLocationLineHash"]
+        for result in run["results"]
+    ]
+    assert len(set(prints)) == len(prints)
     assert run["properties"]["conformant"] is checker.compliant
     return run
 
@@ -318,6 +323,52 @@ def test_validation_message(ids: tuple[str | None, str | None]) -> None:
     assert [place["name"] for place in logical] == [i for i in ids if i][:1]
 
 
+def test_fingerprint_of_document_problems() -> None:
+    """Problems of one element are told apart by message, whatever their order."""
+    prints = []
+    for texts in (("A.", "B."), ("B.",)):
+        checker = _check(SPDX2, "ntia")
+        checker.validation_messages.extend(
+            ValidationMessage(text, ValidationContext()) for text in texts
+        )
+        (last,) = (r for r in _run(checker)["results"] if r["message"]["text"] == "B.")
+        prints.append(last["partialFingerprints"])
+    assert prints[0] == prints[1]
+
+
+def test_fingerprint_depends_on_the_file(tmp_path: Path) -> None:
+    """The same problem in another SBOM is another problem."""
+    prints: list[str] = []
+    for name in ("a.json", "b.json"):
+        shutil.copy(DATA / NO_SUPPLIER2, tmp_path / name)
+        run = _run(SbomChecker(str(tmp_path / name), compliance="ntia"))
+        prints += [str(result["partialFingerprints"]) for result in run["results"]]
+    assert prints and len(set(prints)) == len(prints)
+
+
+@pytest.mark.parametrize("solved", ["supplier", "versionInfo"])
+def test_fingerprint_of_other_problems(tmp_path: Path, solved: str) -> None:
+    """Solving a problem keeps the fingerprints of the others, also of a copy."""
+    data = json.loads((DATA / NO_SUPPLIER2).read_text(encoding="utf-8"))
+    package = data["packages"][0]
+    values = {"supplier": "Organization: X", "versionInfo": "1"}
+    for key in values:
+        package.pop(key, None)
+    data["packages"].append(package)
+    sbom = tmp_path / "sbom.json"
+    prints = []
+    for change in (False, True):
+        if change:
+            package[solved] = values[solved]
+        sbom.write_text(json.dumps(data), encoding="utf-8")
+        run = _run(SbomChecker(str(sbom), compliance="fsct3"))
+        prints.append(
+            {(r["ruleId"], str(r["partialFingerprints"])) for r in run["results"]}
+        )
+    assert len(prints[0] - prints[1]) == 2
+    assert prints[1] < prints[0]
+
+
 def test_maturity_level_without_rules() -> None:
     """A remark on the chosen level is no problem of the SBOM (§3.20.22)."""
     levels = tuple(SpecMaturity(level=n, id=f"m{n}", title="") for n in (0, 1))
@@ -333,6 +384,36 @@ def test_maturity_level_without_rules() -> None:
     descriptor = remark["descriptor"]
     notifications = run["tool"]["driver"]["notifications"]
     assert notifications[descriptor["index"]]["id"] == descriptor["id"]
+
+
+@pytest.mark.parametrize("minified", [False, True])
+def test_line_and_fingerprint(tmp_path: Path, minified: bool) -> None:
+    """A result has the line of its element; its fingerprint does not change."""
+    data = json.loads((DATA / NO_SUPPLIER2).read_text(encoding="utf-8"))
+    logs = []
+    for change in (False, True):
+        if change:  # Solve the first problem; move the others.
+            data["packages"][0]["supplier"] = "Organization: X"
+            data = {"comment": "x", **data}
+        sbom = tmp_path / "sbom.json"
+        text = json.dumps(data, indent=None if minified else 2)
+        sbom.write_text(text, encoding="utf-8")
+        results = _run(SbomChecker(str(sbom), compliance="ntia"))["results"]
+        found = {}
+        for result in results:
+            (place,) = result["locations"]
+            (logical,) = place["logicalLocations"]
+            region = place["physicalLocation"].get("region")
+            assert (region is None) == minified
+            if region:
+                line = text.splitlines()[region["startLine"] - 1]
+                assert json.dumps(logical["name"]) in line
+            found[logical["name"]] = result["partialFingerprints"]
+        logs.append(found)
+    solved = data["packages"][0]["SPDXID"]
+    assert solved in logs[0]
+    del logs[0][solved]
+    assert logs[0] and logs[1] == logs[0]
 
 
 @pytest.mark.parametrize("standard", ["ntia", "fsct3", "bsi"])
